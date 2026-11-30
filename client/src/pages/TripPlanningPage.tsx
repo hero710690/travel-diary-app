@@ -6,7 +6,7 @@ import { HTML5Backend } from 'react-dnd-html5-backend';
 import { format, addDays, differenceInDays } from 'date-fns';
 import { tripsService } from '../services/trips';
 import { Trip, ItineraryItem, FlightInfo, BusInfo, TrainInfo } from '../types';
-import { safeParseDate, addDaysToDate, getDaysDifferenceIgnoreTime, combineDateAndTime } from '../utils/dateUtils';
+import { safeParseDate, addDaysToDate, getDaysDifferenceIgnoreTime, combineDateAndTime, parseDurationText } from '../utils/dateUtils';
 import { safeExtractCoordinates, safeExtractPlaceCoordinates } from '../utils/coordinateUtils';
 import GoogleMap, { HealthOverlay } from '../components/GoogleMap';
 import PlacesSearch from '../components/PlacesSearch';
@@ -720,7 +720,10 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 address: item.place?.address || '',
                 coordinates: item.place?.coordinates || undefined,
               },
-              duration: item.estimated_duration || (isFlightItem || isBusItem || isTrainItem ? 120 : 60),
+              // Transport durations used to be mis-parsed ("2h 30m" -> 13800 min); recompute them from the duration text
+              duration: (isFlightItem || isBusItem || isTrainItem
+                ? parseDurationText((item.flightInfo || item.busInfo || item.trainInfo)?.duration)
+                : null) || item.estimated_duration || (isFlightItem || isBusItem || isTrainItem ? 120 : 60),
               type: isFlightItem ? 'flight' as const : isBusItem ? 'bus' as const : isTrainItem ? 'train' as const : isAccommodationItem ? 'accommodation' as const : 'activity' as const,
               notes: item.notes || '',
               userRating: item.userRating || undefined,
@@ -1397,7 +1400,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
         address: busInfo.arrival.station || busInfo.arrival.city,
         coordinates: undefined,
       },
-      duration: busInfo.duration ? parseInt(busInfo.duration.replace(/[^\d]/g, '')) * 60 : 120,
+      duration: parseDurationText(busInfo.duration) || 120,
       type: 'bus',
       busInfo: busInfo,
       // Add proper place data with bus type for persistence
@@ -1437,7 +1440,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
         address: trainInfo.arrival.station || trainInfo.arrival.city,
         coordinates: undefined,
       },
-      duration: trainInfo.duration ? parseInt(trainInfo.duration.replace(/[^\d]/g, '')) * 60 : 60,
+      duration: parseDurationText(trainInfo.duration) || 60,
       type: 'train',
       trainInfo: trainInfo,
       place: {
@@ -1482,7 +1485,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
           address: `${flightInfo.departure.airportCode} → ${flightInfo.arrival.airportCode}`,
           coordinates: undefined,
         },
-        duration: flightInfo.duration ? parseInt(flightInfo.duration.replace(/[^\d]/g, '')) * 60 : 120,
+        duration: parseDurationText(flightInfo.duration) || 120,
         type: 'flight',
         flightInfo: flightInfo,
         notes: flightInfo.bookingReference ? `Booking: ${flightInfo.bookingReference}` : '',
@@ -1521,7 +1524,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
           address: flightInfo.arrival.airport,
           coordinates: undefined,
         },
-        duration: flightInfo.duration ? parseInt(flightInfo.duration.replace(/[^\d]/g, '')) * 60 : 120,
+        duration: parseDurationText(flightInfo.duration) || 120,
         type: 'flight',
         flightInfo: {
           airline: flightInfo.airline,

@@ -337,6 +337,7 @@ Check one day of the itinerary against real Google data and apply suggested fixe
 - **Entry point**: "行程健檢" button in each Day header on the Trip Planning page
 - **Checks**: opening hours (closed that weekday / not open yet / closes during visit, via Places API (New)), time overlaps, too-tight travel time (Routes API), zig-zag route order
 - **Flights / buses / trains**: occupy departure → arrival on the arrival day. The window ends at the local arrival time and starts at arrival minus the elapsed duration ("2h 30m"), so different departure/arrival timezones don't cause false overlaps; the stored minutes duration of transport items is ignored
+- **Fix**: flight/bus/train durations like "2h 30m" were stored as 13800 minutes (digits concatenated × 60); they are now parsed correctly (`parseDurationText` in `utils/dateUtils.ts`) when adding transport and recomputed from the duration text when a trip is loaded
 - **Japan note**: Google provides no transit data via API in Japan, so transit time there is estimated from driving time and labelled "估計"
 - **Gemini** rewrites findings in plain language and adds soft advice (pace, missing meals); if Gemini fails the rule-based texts are shown
 - **UI**: panel replaces the place-search area in the Map View card (map stays visible); issue badges on item cards; travel time between items; numbered stops, route lines and severity rings on the map

@@ -1,6 +1,9 @@
 import apiClient from './api';
 import { API_CONFIG } from '../config/api';
 import { ItineraryItem } from '../types';
+import { parseDurationText } from '../utils/dateUtils';
+
+export { parseDurationText };
 
 export type HealthSeverity = 'error' | 'warning' | 'info';
 export type HealthActionKind = 'shift_time' | 'shift_following' | 'set_duration' | 'move_day' | 'reorder';
@@ -54,18 +57,6 @@ const toMinutes = (time?: string): number | null => {
 const toHHMM = (minutes: number): string => {
   const clamped = Math.max(0, Math.min(minutes, 23 * 60 + 59));
   return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
-};
-
-/** Parse a travel duration such as "2h 30m", "13h", "45m", "1h05" or "2:30" into minutes. */
-export const parseDurationText = (text?: string): number | null => {
-  const value = (text || '').trim().toLowerCase();
-  const clock = /^(\d{1,2}):(\d{2})$/.exec(value);
-  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
-  const hours = /(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours|小時)/.exec(value);
-  const minutes = /(\d+)\s*(?:m|min|mins|minute|minutes|分)(?![a-z])/.exec(value)
-    || (hours ? /h\s*(\d{1,2})$/.exec(value) : null);
-  if (!hours && !minutes) return null;
-  return Math.round((hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0));
 };
 
 /**

@@ -112,3 +112,15 @@ export const combineDateAndTime = (date: Date, timeString: string): Date => {
   
   return combinedDate;
 };
+
+/** Parse a travel duration such as "2h 30m", "13h", "45m", "1h05" or "2:30" into minutes. */
+export const parseDurationText = (text?: string): number | null => {
+  const value = (text || '').trim().toLowerCase();
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(value);
+  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
+  const hours = /(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours|小時)/.exec(value);
+  const minutes = /(\d+)\s*(?:m|min|mins|minute|minutes|分)(?![a-z])/.exec(value)
+    || (hours ? /h\s*(\d{1,2})$/.exec(value) : null);
+  if (!hours && !minutes) return null;
+  return Math.round((hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0));
+};
