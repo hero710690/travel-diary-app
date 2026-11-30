@@ -60,3 +60,7 @@ yarn-error.log*
 tmp/
 temp/
 *.tmp
+
+# Cloud Run settings (secrets live in Secret Manager)
+env-cloudrun.yaml
+.firebase/

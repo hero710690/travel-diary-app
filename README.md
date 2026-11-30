@@ -332,6 +332,11 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - Secrets moved to Secret Manager** 🔒
+- The JWT `SECRET_KEY` for Cloud Run now comes from Secret Manager (secret `travel-diary-jwt-secret`, read by `travel-diary-run-sa`); the old key, which was committed to this public repo, was replaced
+- `env-cloudrun.yaml` is no longer tracked; the backend doesn't use a Maps API key (Google calls use ADC)
+- `deploy-cloudrun.sh` and `cloudbuild.yaml` use `--update-env-vars` / `--update-secrets` (merge). Never use `--set-env-vars` on this service: it drops every variable not listed
+
 ### **2026-11-30 - AI Gap Suggestions (補空檔推薦)** 🆕 **NEW**
 Fill a free slot in the day with a real place that fits.
 - **Entry point**: a dashed "這段可以做什麼？" prompt appears between items with ≥ 60 free minutes (when the item before or after has a location); after the day's last item a "晚上還可以去哪？" prompt covers the evening until 21:00, ending at that night's hotel when it has a location
