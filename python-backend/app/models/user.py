@@ -35,6 +35,9 @@ class UserInDB(MongoBaseModel, UserBase):
 class User(MongoBaseModel, UserBase):
     """User model for API responses"""
     hashed_password: Optional[str] = None
+    # AI usage tier (free / friend / admin). Server-side only: set by hand in Firestore, never accepted from clients
+    # (UserCreate / UserUpdate don't have it, and create_user builds the stored fields explicitly).
+    tier: str = "free"
     created_at: str
     updated_at: str
 

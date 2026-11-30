@@ -153,6 +153,11 @@ interface User {
 }
 ```
 
+#### **AI usage tier & quota (Firestore)** 🆕 2026-11-30
+- `users/{id}.tier`: `"free"` (default when missing) | `"friend"` | `"admin"`. Server-side only (backend `User.tier`); not accepted from registration or profile updates. Set with `python -m scripts.set_user_tier <email> <tier>`
+- `ai_usage/{user_id}_{YYYY-MM-DD}` (date in Asia/Taipei): `{user_id, date, points, updated_at}`, incremented in a transaction per AI request
+- Daily points: free 20, friend 100, admin unlimited. Cost: health check 3, rain plan 3, gap suggestions 1. Over the limit → HTTP 429 with a 中文 message and `Retry-After`
+
 ---
 
 ## 🧩 React Components

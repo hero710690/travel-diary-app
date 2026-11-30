@@ -332,6 +332,12 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - AI usage quota by tier** 🔒
+- AI features (health check 3 points, rain plan 3, gap suggestions 1) count against a daily budget per user: free 20, friend 100, admin unlimited; resets 00:00 Taiwan time
+- Over the limit: HTTP 429 "今天的 AI 額度已用完…", shown in the AI panel. Requests rejected before running (bad day, no access) aren't charged; failed runs are refunded
+- Tier is the user's `tier` field in Firestore (default free), set by the owner: `cd python-backend && python -m scripts.set_user_tier someone@example.com friend`
+- Code: `services/ai_quota_service.py`; tests `tests/test_ai_quota.py`
+
 ### **2026-11-30 - Share link security fixes** 🔒
 - `GET /shared/{token}` (and `/shared/{token}/photos`) now reject expired links (404) and enforce the share password: 401 "Password required" / "Incorrect password". Previously a password-protected link opened without the password
 - `GET /trips/{id}/share` is owner-only (403 otherwise); it returns the share password

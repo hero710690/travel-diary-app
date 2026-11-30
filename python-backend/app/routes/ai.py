@@ -6,6 +6,7 @@ from ..models.gap_suggestion import GapSuggestionRequest, GapSuggestionResponse
 from ..models.health_check import HealthCheckRequest, HealthCheckResponse
 from ..models.rain_plan import RainPlanRequest, RainPlanResponse
 from ..models.user import User
+from ..services.ai_quota_service import AiQuota
 from ..services.gap_suggestion_service import run_gap_suggestions
 from ..services.health_check_service import run_health_check
 from ..services.rain_plan_service import run_rain_plan
@@ -47,12 +48,13 @@ async def health_check_day(
     The client sends the day's items as currently shown (they may be unsaved); nothing is written.
     """
     trip, trip_days = await _load_trip_day(trip_id, request.day, current_user)
-    return await run_health_check(
-        request,
-        start_date=trip.start_date,
-        trip_days=trip_days,
-        destination=trip.destination,
-    )
+    async with AiQuota(current_user, "health_check"):
+        return await run_health_check(
+            request,
+            start_date=trip.start_date,
+            trip_days=trip_days,
+            destination=trip.destination,
+        )
 
 
 @router.post("/{trip_id}/ai/gap-suggestions", response_model=GapSuggestionResponse)
@@ -66,7 +68,8 @@ async def gap_suggestions(
     Nothing is written; the client adds a suggestion to its local itinerary when the user clicks.
     """
     trip, _ = await _load_trip_day(trip_id, request.day, current_user)
-    return await run_gap_suggestions(request, start_date=trip.start_date, destination=trip.destination)
+    async with AiQuota(current_user, "gap_suggestions"):
+        return await run_gap_suggestions(request, start_date=trip.start_date, destination=trip.destination)
 
 
 @router.post("/{trip_id}/ai/rain-plan", response_model=RainPlanResponse)
@@ -77,4 +80,5 @@ async def rain_plan(
 ):
     """Indoor alternatives for the day's outdoor items, plus the weather forecast within 10 days. Nothing is stored."""
     trip, _ = await _load_trip_day(trip_id, request.day, current_user)
-    return await run_rain_plan(request, start_date=trip.start_date, destination=trip.destination)
+    async with AiQuota(current_user, "rain_plan"):
+        return await run_rain_plan(request, start_date=trip.start_date, destination=trip.destination)
