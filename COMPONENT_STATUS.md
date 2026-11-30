@@ -37,6 +37,13 @@
 - **DashboardPage.tsx** - User dashboard
 - **AuthContext.tsx** - Authentication state
 
+### 🆕 **NEW COMPONENTS** - Itinerary Sheet (2026-11-30)
+- **ItinerarySheetPage.tsx** - `/shared/:token/sheet`: cover, day overview, per-day photo timeline, transport cards, hotel per night, print/PDF layout
+- **itinerarySheet.ts** - `buildSheetDays` (raw shared trip → day sections), photo fetch, `sheetUrl`
+- **SharedTripPage.tsx** (updated) - "精美行程表" button in the header
+- **ShareModal.tsx** (updated) - "精美行程表" row (open / copy) next to the view link
+- Backend: `GET /shared/{token}/photos` in `routes/shared.py`, `maps_service.get_place_photo`
+
 ### 🆕 **NEW COMPONENTS** - AI Rain Plan (2026-11-30)
 - **RainPlanPanel.tsx** - forecast card, outdoor items with up to 2 indoor alternatives ("改成這個"), indoor items summary; shown in the Map View card
 - **rainPlan.ts** - API call, `applyRainAlternative`, exposure styles

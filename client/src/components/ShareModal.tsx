@@ -10,9 +10,11 @@ import {
   EyeIcon,
   ClipboardDocumentIcon,
   CheckIcon,
-  CalendarIcon
+  CalendarIcon,
+  DocumentTextIcon
 } from '@heroicons/react/24/outline';
 import { sharingService, ShareSettings } from '../services/sharing';
+import { sheetUrl } from '../services/itinerarySheet';
 import { toast } from 'react-hot-toast';
 
 interface ShareModalProps {
@@ -273,6 +275,39 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, tripId, tripTi
                   </button>
                 </div>
                 <p className="text-xs text-gray-600 break-all">{getViewUrl()}</p>
+              </div>
+
+              {/* Itinerary sheet (photos, printable / PDF) - same share token */}
+              <div className="bg-indigo-50 rounded-lg p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center space-x-2">
+                    <DocumentTextIcon className="h-4 w-4 text-indigo-600" />
+                    <span className="text-sm font-medium text-gray-900">精美行程表</span>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <a
+                      href={sheetUrl(existingShareLink.token, shareSettings.password || undefined)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2 py-1 text-xs bg-white border border-indigo-200 text-indigo-700 rounded hover:bg-indigo-100"
+                    >
+                      開啟
+                    </a>
+                    <button
+                      onClick={() => handleCopyLink(sheetUrl(existingShareLink.token, shareSettings.password || undefined), 'Sheet')}
+                      className="flex items-center space-x-1 px-2 py-1 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200"
+                    >
+                      {copiedUrl === sheetUrl(existingShareLink.token, shareSettings.password || undefined) ? (
+                        <CheckIcon className="h-3 w-3" />
+                      ) : (
+                        <ClipboardDocumentIcon className="h-3 w-3" />
+                      )}
+                      <span>{copiedUrl === sheetUrl(existingShareLink.token, shareSettings.password || undefined) ? 'Copied!' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
+                <p className="text-xs text-gray-600 break-all">{sheetUrl(existingShareLink.token, shareSettings.password || undefined)}</p>
+                <p className="text-xs text-indigo-700 mt-1">附照片的每日行程表，可以直接分享給同行夥伴，也能下載成 PDF</p>
               </div>
 
               {/* Edit Link (if editing is allowed) */}

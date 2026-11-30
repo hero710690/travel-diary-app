@@ -332,6 +332,14 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - Itinerary Sheet (精美行程表)** 🆕 **NEW**
+A photo-rich, printable itinerary for travel companions, on the existing share link.
+- **URL**: `/shared/{token}/sheet` (same token and `?password=` as the share link). Entry points: "精美行程表" button on the shared trip page and a row in the Share dialog (open / copy)
+- **Layout**: cover with the first place photo, trip dates and description; day overview; per day a timeline with time, stay, Google photo, address (opens Google Maps), notes; flights/buses/trains as departure → arrival cards; "今晚住宿" per day
+- **Photos**: `GET /api/v1/shared/{token}/photos` returns one Google photo (with the required author attribution) per place in that trip only; checks the share link exists and hasn't expired; cached by Firebase's CDN for 6 hours
+- **PDF**: "下載 PDF" waits for all photos, then opens the print dialog (save as PDF); print layout is A4 with the cover on page 1 and each day on its own page
+- **Tests**: `client/src/services/itinerarySheet.test.ts` (Jest), `python-backend/tests/test_sheet_photos.py` (pytest)
+
 ### **2026-11-30 - AI Rain Plan (雨天備案)** 🆕 **NEW**
 Prepare indoor alternatives for a day's outdoor items, any time while planning.
 - **Entry point**: "雨天備案" button in each Day header on the Trip Planning page

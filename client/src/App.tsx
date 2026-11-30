@@ -18,6 +18,7 @@ import TripPlanningPage from './pages/TripPlanningPage';
 import ProfilePage from './pages/ProfilePage';
 import SharedTripPage from './pages/SharedTripPage';
 import SharedTripEditPage from './pages/SharedTripEditPage';
+import ItinerarySheetPage from './pages/ItinerarySheetPage';
 import InviteResponsePage from './pages/InviteResponsePage';
 import InvitationPage from './pages/InvitationPage';
 import EmailVerificationPage from './pages/EmailVerificationPage';
@@ -145,6 +146,7 @@ function AppRoutes() {
         {/* Shared Trip Routes (no auth required) */}
         <Route path="/shared/:token" element={<SharedTripPage />} />
         <Route path="/shared/:token/edit" element={<SharedTripEditPage />} />
+        <Route path="/shared/:token/sheet" element={<ItinerarySheetPage />} />
         
         {/* Email Verification Route (no auth required) */}
         <Route path="/verify-email/:token" element={<EmailVerificationPage />} />

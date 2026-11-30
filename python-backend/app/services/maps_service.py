@@ -123,6 +123,43 @@ async def get_place_hours(place_id: str, client: httpx.AsyncClient) -> Optional[
     return result
 
 
+@dataclass
+class PlacePhoto:
+    url: str                    # short-lived googleusercontent URL, safe to put in <img src>
+    attribution: Optional[str]  # photographer name; Google requires showing it with the photo
+
+
+async def get_place_photo(place_id: str, max_width: int, client: httpx.AsyncClient) -> Optional[PlacePhoto]:
+    """The first Google photo of a place (Places API (New) photos + media). None if none or the call fails."""
+    key = ("photo", place_id, max_width)
+    found, cached = _cache_get(key)
+    if found:
+        return cached
+    try:
+        headers = await _auth.headers()
+        resp = await client.get(PLACES_URL.format(place_id=place_id), headers={**headers, "X-Goog-FieldMask": "photos"})
+        if resp.status_code in (400, 404):
+            _cache_set(key, None)
+            return None
+        if resp.status_code != 200:
+            return None
+        photos = resp.json().get("photos") or []
+        if not photos:
+            _cache_set(key, None)
+            return None
+        photo = photos[0]
+        media = await client.get(f"https://places.googleapis.com/v1/{photo['name']}/media",
+                                 params={"maxWidthPx": max_width, "skipHttpRedirect": "true"}, headers=headers)
+    except (httpx.HTTPError, KeyError):
+        return None
+    if media.status_code != 200 or not media.json().get("photoUri"):
+        return None
+    authors = photo.get("authorAttributions") or []
+    result = PlacePhoto(url=media.json()["photoUri"], attribution=(authors[0].get("displayName") if authors else None))
+    _cache_set(key, result)
+    return result
+
+
 WEATHER_URL = "https://weather.googleapis.com/v1/forecast/days:lookup"
 
 

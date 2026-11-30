@@ -1,12 +1,18 @@
+import asyncio
+import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Optional
+
+import httpx
 from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from ..models.user import User
 from ..core.config import settings
 from .auth import get_current_user
 from ..database.firestore import firestore_client
+from ..services import maps_service
 
 router = APIRouter(tags=["shared"])
 
@@ -438,3 +444,57 @@ async def get_shared_trip(share_token: str):
     except Exception as e:
         print(f"Get shared trip error: {e}")
         raise HTTPException(status_code=500, detail="Failed to fetch shared trip")
+
+
+# --- Itinerary sheet photos ---
+
+MAX_SHEET_PHOTOS = 80
+SHEET_PHOTO_WIDTH = 800
+_PHOTO_CACHE_HEADER = "public, max-age=3600, s-maxage=21600"  # Firebase CDN keeps it 6h, so repeat views are free
+
+
+def _find_active_share(share_token: str):
+    """(trip, link) for a share token that exists and hasn't expired, else (None, None)."""
+    for doc in firestore_client.db.collection('trips').get():
+        trip = doc.to_dict()
+        for link in trip.get('share_links', []):
+            if link.get('token') != share_token:
+                continue
+            expires_at = link.get('expires_at')
+            try:
+                if expires_at and datetime.fromisoformat(expires_at) < datetime.utcnow():
+                    return None, None
+            except ValueError:
+                pass
+            return trip, link
+    return None, None
+
+
+@router.get("/shared/{share_token}/photos")
+async def get_shared_trip_photos(share_token: str):
+    """One Google photo per place in a shared trip, for the itinerary sheet (public via the share link).
+
+    Only places that are in the trip are looked up, so the endpoint can't be used to fetch arbitrary photos.
+    """
+    trip, link = _find_active_share(share_token)
+    if not trip:
+        raise HTTPException(status_code=404, detail="Share link not found or expired")
+
+    place_ids = []
+    for item in trip.get('itinerary', []):
+        pid = ((item or {}).get('place') or {}).get('place_id') or ''
+        if re.match(r'^[A-Za-z0-9_-]{20,}$', pid) and not pid.startswith(('bus_', 'train_', 'hotel_', 'place_', 'flight_')):
+            if pid not in place_ids:
+                place_ids.append(pid)
+    place_ids = place_ids[:MAX_SHEET_PHOTOS]
+
+    semaphore = asyncio.Semaphore(8)
+
+    async def fetch(pid, client):
+        async with semaphore:
+            return await maps_service.get_place_photo(pid, SHEET_PHOTO_WIDTH, client)
+
+    async with httpx.AsyncClient(timeout=10) as client:
+        results = await asyncio.gather(*(fetch(pid, client) for pid in place_ids))
+    photos = {pid: {"url": p.url, "attribution": p.attribution} for pid, p in zip(place_ids, results) if p}
+    return JSONResponse({"photos": photos}, headers={"Cache-Control": _PHOTO_CACHE_HEADER})

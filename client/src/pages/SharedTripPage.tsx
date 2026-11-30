@@ -23,7 +23,8 @@ import {
   HomeIcon,
   CameraIcon,
   GlobeAltIcon,
-  BuildingStorefrontIcon
+  BuildingStorefrontIcon,
+  DocumentTextIcon
 } from '@heroicons/react/24/outline';
 import { HeartIcon as HeartIconSolid, StarIcon as StarIconSolid } from '@heroicons/react/24/solid';
 import { format } from 'date-fns';
@@ -650,6 +651,13 @@ const SharedTripPage: React.FC = () => {
               <h1 className="text-3xl font-bold text-gray-900 text-left">{tripData.title}</h1>
             </div>
             <div className="flex items-center space-x-3">
+              <button
+                onClick={() => navigate(`/shared/${token}/sheet${password ? `?password=${encodeURIComponent(password)}` : ''}`)}
+                className="inline-flex items-center px-4 py-2 border border-blue-600 shadow-sm text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+              >
+                <DocumentTextIcon className="h-4 w-4 mr-2" />
+                精美行程表
+              </button>
               {permissionsData?.permissions?.can_edit && (
                 <button
                   onClick={() => navigate(`/shared/${token}/edit${password ? `?password=${encodeURIComponent(password)}` : ''}`)}
