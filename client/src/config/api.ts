@@ -22,7 +22,6 @@ export const API_ENDPOINTS = {
     UPDATE: (id: string) => `/api/v1/trips/${id}`,
     DELETE: (id: string) => `/api/v1/trips/${id}`,
     // Collaboration endpoints
-    INVITE: (id: string) => `/api/v1/trips/${id}/invite`,
     INVITE_LINK: (id: string) => `/api/v1/trips/${id}/invite-link`,
     SHARE: (id: string) => `/api/v1/trips/${id}/share`,
   },

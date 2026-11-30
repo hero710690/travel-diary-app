@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation } from 'react-query';
-import { collaborationService } from '../services/collaboration';
+import { invitationService } from '../services/invitationService';
 import { 
   XMarkIcon, 
   UserGroupIcon, 
@@ -40,14 +40,18 @@ const InvitationModal: React.FC<InvitationModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   const createInvitationMutation = useMutation(
-    (inviteData: { email: string; role: 'viewer' | 'editor' | 'admin'; message?: string }) =>
-      collaborationService.inviteCollaborator(tripId, inviteData),
+    () =>
+      invitationService.createInvitationLink({
+        trip_id: tripId,
+        email: invitationType === 'email' ? formData.email.trim() || undefined : undefined,
+        role: formData.role,
+        message: formData.message || undefined,
+        expires_in_days: formData.expires_in_days,
+        allow_signup: formData.allow_signup,
+      }),
     {
-      onSuccess: (data) => {
-        // Generate the invitation URL in the correct format
-        const baseUrl = window.location.origin;
-        const inviteUrl = `${baseUrl}/invite/accept?token=${data.invite_token}`;
-        setGeneratedLink(inviteUrl);
+      onSuccess: (invitation) => {
+        setGeneratedLink(invitation.url);
         toast.success('Invitation link created successfully!');
       },
       onError: (error: any) => {
@@ -58,14 +62,7 @@ const InvitationModal: React.FC<InvitationModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    
-    const inviteData = {
-      email: formData.email || 'placeholder@example.com', // Use placeholder for link invitations
-      role: formData.role,
-      message: formData.message || undefined
-    };
-
-    createInvitationMutation.mutate(inviteData);
+    createInvitationMutation.mutate();
   };
 
   const handleCopyLink = async () => {
@@ -190,7 +187,7 @@ const InvitationModal: React.FC<InvitationModalProps> = ({
                   >
                     <EnvelopeIcon className="h-5 w-5 mx-auto mb-1" />
                     <div className="text-sm font-medium">Email Invite</div>
-                    <div className="text-xs text-gray-500">Specific person</div>
+                    <div className="text-xs text-gray-500">Only that person can join</div>
                   </button>
                 </div>
               </div>
@@ -364,7 +361,14 @@ const InvitationModal: React.FC<InvitationModalProps> = ({
               <div className="mb-6 p-4 bg-blue-50 rounded-lg text-left">
                 <h4 className="font-medium text-blue-900 mb-2">How it works:</h4>
                 <ul className="text-sm text-blue-800 space-y-1">
-                  <li>• Share this link with people you want to collaborate with</li>
+                  {invitationType === 'email' && formData.email ? (
+                    <>
+                      <li>• No email is sent automatically — send this link to {formData.email.trim()} yourself</li>
+                      <li>• Only that account can use it, and it works once</li>
+                    </>
+                  ) : (
+                    <li>• Share this link with people you want to collaborate with; anyone with it can join</li>
+                  )}
                   <li>• They can create a new account or sign in with an existing one</li>
                   <li>• Once they join, they'll have {formData.role} access to your trip</li>
                   <li>• The link expires in {formData.expires_in_days} day{formData.expires_in_days > 1 ? 's' : ''}</li>

@@ -79,13 +79,14 @@ class CollaborationService {
     try {
       console.log('🤝 Inviting collaborator:', { tripId, invite });
       
-      const response = await apiClient.post(API_ENDPOINTS.TRIPS.INVITE(tripId), invite);
+      const response = await apiClient.post(API_ENDPOINTS.TRIPS.INVITE_LINK(tripId), invite);
       
       console.log('✅ Collaborator invited successfully:', response.data);
-      return response.data;
+      const invitation = response.data.invitation;
+      return { ...response.data, invite_token: invitation?.token, url: invitation?.url, email_sent: false };
     } catch (error: any) {
       console.error('❌ Failed to invite collaborator:', error);
-      throw new Error(error.response?.data?.message || 'Failed to invite collaborator');
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to invite collaborator');
     }
   }
 

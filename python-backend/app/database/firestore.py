@@ -4,6 +4,20 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime
 import uuid
 
+COLLABORATOR_EDITABLE_FIELDS = {'itinerary', 'wishlist'}
+
+
+def collaborator_role(trip: Dict[str, Any], user_id: str) -> Optional[str]:
+    """Role of an accepted collaborator (matched by user id), else None."""
+    for collab in trip.get('collaborators', []) or []:
+        if collab.get('user_id') == user_id and collab.get('status') == 'accepted':
+            return collab.get('role', 'viewer')
+    return None
+
+
+def can_collaborator_edit(trip: Dict[str, Any], user_id: str) -> bool:
+    return collaborator_role(trip, user_id) in ('editor', 'admin')
+
 
 class FirestoreClient:
     def __init__(self):
@@ -137,8 +151,15 @@ class FirestoreClient:
     async def update_trip(self, trip_id: str, trip_data: Dict[str, Any], user_id: str) -> Optional[Dict[str, Any]]:
         try:
             existing_trip = await self.get_trip_by_id(trip_id, user_id)
-            if not existing_trip or existing_trip['user_id'] != user_id:
+            if not existing_trip:
                 return None
+            if existing_trip['user_id'] != user_id:
+                # Accepted editor/admin collaborators may change the plan, but not trip settings
+                if not can_collaborator_edit(existing_trip, user_id):
+                    return None
+                trip_data = {k: v for k, v in trip_data.items() if k in COLLABORATOR_EDITABLE_FIELDS}
+                if not trip_data:
+                    return None
 
             update_data = {'updated_at': datetime.utcnow().isoformat()}
 

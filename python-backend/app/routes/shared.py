@@ -2,7 +2,7 @@ import asyncio
 import re
 import secrets
 from datetime import datetime, timedelta
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Depends, status
@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from ..models.user import User
 from ..core.config import settings
 from .auth import get_current_user
-from ..database.firestore import firestore_client
+from ..database.firestore import collaborator_role, firestore_client
 from ..services import maps_service
 
 router = APIRouter(tags=["shared"])
@@ -29,14 +29,14 @@ class CreateShareLinkRequest(BaseModel):
     email: Optional[str] = None
 
 class CreateInviteLinkRequest(BaseModel):
-    email: Optional[str] = None
-    role: str = 'editor'
-    message: Optional[str] = None
-    expires_in_days: int = 7
+    email: Optional[str] = Field(None, max_length=254)
+    role: Literal['viewer', 'editor', 'admin'] = 'editor'
+    message: Optional[str] = Field(None, max_length=500)
+    expires_in_days: int = Field(7, ge=1, le=30)
     allow_signup: bool = True
 
 class AcceptInviteRequest(BaseModel):
-    invite_token: str
+    invite_token: str = Field(..., max_length=64)
 
 
 # --- Share link endpoints ---
@@ -194,30 +194,29 @@ async def revoke_share_links(trip_id: str, current_user: User = Depends(get_curr
 
 @router.post("/trips/{trip_id}/invite-link")
 async def create_invite_link(trip_id: str, req: CreateInviteLinkRequest, current_user: User = Depends(get_current_user)):
-    """Create an invitation link for collaborating on a trip"""
-    db = firestore_client.db
-    doc = db.collection('trips').document(trip_id).get()
-    if not doc.exists:
-        raise HTTPException(status_code=404, detail="Trip not found")
+    """Create an invitation link. Only the owner or an admin collaborator can invite.
 
-    trip = doc.to_dict()
-
-    # Check if email is already a collaborator
-    if req.email:
+    With an email the link is for that person only (single use); without one, anyone who
+    opens the link before it expires can join with the given role.
+    """
+    ref, trip = _inviting_trip(trip_id, current_user)
+    email = _norm_email(req.email)
+    if email and email == _norm_email(current_user.email):
+        raise HTTPException(status_code=400, detail="You can't invite yourself")
+    if email:
         for collab in trip.get('collaborators', []):
-            if collab.get('email') == req.email:
+            if _norm_email(collab.get('email')) == email and collab.get('status') in ('pending', 'accepted'):
                 raise HTTPException(status_code=400, detail="This user is already invited to the trip")
 
-    token = secrets.token_hex(12)
+    token = secrets.token_urlsafe(18)
     now = datetime.utcnow()
-
     invitation = {
         'token': token,
         'trip_id': trip_id,
         'invited_by': str(current_user.id),
         'inviter_name': current_user.full_name or current_user.username,
         'inviter_email': current_user.email,
-        'email': req.email or '',
+        'email': email,
         'role': req.role,
         'message': req.message or '',
         'created_at': now.isoformat(),
@@ -226,173 +225,191 @@ async def create_invite_link(trip_id: str, req: CreateInviteLinkRequest, current
         'status': 'pending',
     }
 
-    # Add as collaborator entry
     collaborators = trip.get('collaborators', [])
-    if req.email:
+    if email:
         collaborators.append({
-            'email': req.email,
+            'email': email,
             'user_id': '',
             'role': req.role,
             'status': 'pending',
             'invited_at': now.isoformat(),
             'invited_by': str(current_user.id),
             'invite_token': token,
-            'name': req.email.split('@')[0],
-            'permissions': {
-                'view_trip': True,
-                'edit_itinerary': req.role in ('editor', 'admin'),
-                'invite_others': req.role == 'admin',
-                'manage_settings': req.role == 'admin',
-            }
+            'name': email.split('@')[0],
+            'permissions': _role_permissions(req.role),
         })
 
-    # Store invitation in trip's invitations list
-    invitations = trip.get('invitations', [])
-    invitations.append(invitation)
-
-    db.collection('trips').document(trip_id).update({
+    ref.update({
         'collaborators': collaborators,
-        'invitations': invitations,
-        'updated_at': now.isoformat()
+        'invitations': trip.get('invitations', []) + [invitation],
+        'updated_at': now.isoformat(),
     })
-
-    invite_url = f"https://trip-diary.web.app/invite/{token}"
-
-    return {
-        "message": "Invitation created successfully",
-        "invitation": {
-            "id": token,
-            "token": token,
-            "url": invite_url,
-            "trip_id": trip_id,
-            "trip_title": trip.get('title', ''),
-            "inviter_name": invitation['inviter_name'],
-            "inviter_email": invitation['inviter_email'],
-            "role": req.role,
-            "message": req.message,
-            "expires_at": invitation['expires_at'],
-            "created_at": invitation['created_at'],
-            "requires_signup": False,
-            "invited_email": req.email,
-        }
-    }
+    return {"message": "Invitation created successfully", "invitation": _invitation_payload(trip, invitation)}
 
 
 @router.get("/invite/{token}/details")
 async def get_invite_details(token: str):
-    """Get invitation details by token"""
+    """Public: what an invitation is for, so the invitee can decide to join."""
+    trip, inv = _find_invitation(token)
     db = firestore_client.db
-    all_trips = db.collection('trips').get()
-
-    for doc in all_trips:
-        trip = doc.to_dict()
-        for inv in trip.get('invitations', []):
-            if inv.get('token') == token:
-                # Get owner info
-                owner_name = 'Unknown'
-                owner_id = trip.get('user_id')
-                if owner_id:
-                    try:
-                        owner_doc = db.collection('users').document(owner_id).get()
-                        if owner_doc.exists:
-                            owner = owner_doc.to_dict()
-                            owner_name = owner.get('username', owner.get('full_name', 'Unknown'))
-                    except Exception:
-                        pass
-
-                return {
-                    "invitation": {
-                        "id": token,
-                        "token": token,
-                        "url": f"https://trip-diary.web.app/invite/{token}",
-                        "trip_id": trip['id'],
-                        "trip_title": trip.get('title', ''),
-                        "inviter_name": inv.get('inviter_name', ''),
-                        "inviter_email": inv.get('inviter_email', ''),
-                        "role": inv.get('role', 'viewer'),
-                        "message": inv.get('message', ''),
-                        "expires_at": inv.get('expires_at', ''),
-                        "created_at": inv.get('created_at', ''),
-                        "requires_signup": False,
-                        "invited_email": inv.get('email', ''),
-                    },
-                    "trip": {
-                        "id": trip['id'],
-                        "title": trip.get('title', ''),
-                        "description": trip.get('description', ''),
-                        "destination": trip.get('destination', ''),
-                        "start_date": trip.get('start_date', ''),
-                        "end_date": trip.get('end_date', ''),
-                        "owner_name": owner_name,
-                    },
-                    "permissions": {
-                        "can_view": True,
-                        "can_edit": inv.get('role') in ('editor', 'admin'),
-                        "can_invite": inv.get('role') == 'admin',
-                        "can_manage": inv.get('role') == 'admin',
-                    }
-                }
-
-    raise HTTPException(status_code=404, detail="Invitation not found or expired")
+    owner_name = 'Unknown'
+    owner_id = trip.get('user_id')
+    if owner_id:
+        try:
+            owner_doc = db.collection('users').document(owner_id).get()
+            if owner_doc.exists:
+                owner = owner_doc.to_dict()
+                owner_name = owner.get('full_name') or owner.get('username') or 'Unknown'
+        except Exception:
+            pass
+    role = inv.get('role', 'viewer')
+    return {
+        "invitation": _invitation_payload(trip, inv),
+        "trip": {
+            "id": trip['id'],
+            "title": trip.get('title', ''),
+            "description": trip.get('description', ''),
+            "destination": trip.get('destination', ''),
+            "start_date": trip.get('start_date', ''),
+            "end_date": trip.get('end_date', ''),
+            "owner_name": owner_name,
+        },
+        "permissions": _invite_permissions(role),
+    }
 
 
 @router.post("/invite/accept")
 async def accept_invite(req: AcceptInviteRequest, current_user: User = Depends(get_current_user)):
-    """Accept an invitation to collaborate on a trip"""
-    db = firestore_client.db
-    all_trips = db.collection('trips').get()
+    """Join a trip through an invitation link."""
+    trip, inv = _find_invitation(req.invite_token)
+    user_id, user_email = str(current_user.id), _norm_email(current_user.email)
+    role = inv.get('role', 'viewer')
+    result = {"trip_id": trip['id'], "trip_title": trip.get('title', ''), "role": role,
+              "permissions": _invite_permissions(role)}
+    if trip.get('user_id') == user_id:
+        return {**result, "role": "owner", "permissions": _invite_permissions('admin')}
 
-    for doc in all_trips:
+    invited_email = _norm_email(inv.get('email'))
+    if invited_email and invited_email != user_email:
+        raise HTTPException(status_code=403, detail=f"This invitation was sent to {_mask_email(invited_email)}. "
+                                                    "Log in with that account to accept it.")
+
+    now = datetime.utcnow().isoformat()
+    collaborators = trip.get('collaborators', [])
+    mine = next((c for c in collaborators if c.get('user_id') == user_id), None) \
+        or next((c for c in collaborators if c.get('invite_token') == req.invite_token), None) \
+        or next((c for c in collaborators if _norm_email(c.get('email')) == user_email and not c.get('user_id')), None)
+    if mine and mine.get('status') == 'accepted' and mine.get('user_id') == user_id:
+        # Already a member: keep the higher role
+        if ROLE_RANK.get(role, 0) > ROLE_RANK.get(mine.get('role'), 0):
+            mine['role'], mine['permissions'] = role, _role_permissions(role)
+    else:
+        if not mine:
+            mine = {'invited_at': inv.get('created_at', now), 'invited_by': inv.get('invited_by', '')}
+            collaborators.append(mine)
+        mine.update({
+            'email': current_user.email,
+            'user_id': user_id,
+            'role': role,
+            'status': 'accepted',
+            'accepted_at': now,
+            'invite_token': req.invite_token,
+            'name': current_user.full_name or current_user.username,
+            'permissions': _role_permissions(role),
+        })
+
+    invitations = trip.get('invitations', [])
+    for i in invitations:
+        if i.get('token') == req.invite_token:
+            i['accepted_count'] = int(i.get('accepted_count', 0)) + 1
+            if invited_email:
+                i['status'] = 'accepted'     # an email invitation is single use
+    firestore_client.db.collection('trips').document(trip['id']).update({
+        'collaborators': collaborators,
+        'invitations': invitations,
+        'updated_at': now,
+    })
+    return {**result, "role": mine['role'], "permissions": _invite_permissions(mine['role'])}
+
+
+ROLE_RANK = {'viewer': 1, 'editor': 2, 'admin': 3}
+
+
+def _norm_email(email: Optional[str]) -> str:
+    return (email or '').strip().lower()
+
+
+def _mask_email(email: str) -> str:
+    name, _, domain = email.partition('@')
+    return f"{name[:2]}***@{domain}" if domain else "another account"
+
+
+def _role_permissions(role: str) -> dict:
+    return {
+        'view_trip': True,
+        'edit_itinerary': role in ('editor', 'admin'),
+        'invite_others': role == 'admin',
+        'manage_settings': role == 'admin',
+    }
+
+
+def _invite_permissions(role: str) -> dict:
+    return {
+        "can_view": True,
+        "can_edit": role in ('editor', 'admin'),
+        "can_invite": role == 'admin',
+        "can_manage": role == 'admin',
+    }
+
+
+def _invite_url(token: str) -> str:
+    return f"https://trip-diary.web.app/invite/{token}"
+
+
+def _invitation_payload(trip: dict, inv: dict) -> dict:
+    return {
+        "id": inv['token'],
+        "token": inv['token'],
+        "url": _invite_url(inv['token']),
+        "trip_id": trip['id'],
+        "trip_title": trip.get('title', ''),
+        "inviter_name": inv.get('inviter_name', ''),
+        "role": inv.get('role', 'viewer'),
+        "message": inv.get('message', ''),
+        "expires_at": inv.get('expires_at', ''),
+        "created_at": inv.get('created_at', ''),
+        "requires_signup": False,
+        "invited_email": _mask_email(inv['email']) if inv.get('email') else '',
+    }
+
+
+def _inviting_trip(trip_id: str, current_user: User):
+    """(doc ref, trip) when the current user may invite people: the owner or an admin collaborator."""
+    ref = firestore_client.db.collection('trips').document(trip_id)
+    doc = ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    trip = doc.to_dict()
+    uid = str(current_user.id)
+    if trip.get('user_id') != uid and collaborator_role(trip, uid) != 'admin':
+        raise HTTPException(status_code=403, detail="Only the trip owner or an admin can invite collaborators")
+    return ref, trip
+
+
+def _find_invitation(token: str):
+    """(trip, invitation) for a usable invitation token; 404 when unknown, used up or expired."""
+    if not token or len(token) > 64:
+        raise HTTPException(status_code=404, detail="Invitation not found or expired")
+    for doc in firestore_client.db.collection('trips').get():
         trip = doc.to_dict()
         for inv in trip.get('invitations', []):
-            if inv.get('token') == req.invite_token:
-                now = datetime.utcnow()
-                # Update the collaborator entry with the user's ID
-                collaborators = trip.get('collaborators', [])
-                updated = False
-                for collab in collaborators:
-                    if collab.get('invite_token') == req.invite_token or collab.get('email') == current_user.email:
-                        collab['user_id'] = str(current_user.id)
-                        collab['status'] = 'accepted'
-                        collab['accepted_at'] = now.isoformat()
-                        collab['name'] = current_user.full_name or current_user.username
-                        updated = True
-                        break
-
-                if not updated:
-                    collaborators.append({
-                        'email': current_user.email,
-                        'user_id': str(current_user.id),
-                        'role': inv.get('role', 'viewer'),
-                        'status': 'accepted',
-                        'invited_at': inv.get('created_at', now.isoformat()),
-                        'accepted_at': now.isoformat(),
-                        'invite_token': req.invite_token,
-                        'name': current_user.full_name or current_user.username,
-                    })
-
-                # Update invitation status
-                inv['status'] = 'accepted'
-
-                db.collection('trips').document(trip['id']).update({
-                    'collaborators': collaborators,
-                    'invitations': trip.get('invitations', []),
-                    'updated_at': now.isoformat()
-                })
-
-                return {
-                    "trip_id": trip['id'],
-                    "trip_title": trip.get('title', ''),
-                    "role": inv.get('role', 'viewer'),
-                    "permissions": {
-                        "can_view": True,
-                        "can_edit": inv.get('role') in ('editor', 'admin'),
-                        "can_invite": inv.get('role') == 'admin',
-                        "can_manage": inv.get('role') == 'admin',
-                    }
-                }
-
+            if inv.get('token') != token:
+                continue
+            if inv.get('status') in ('revoked', 'accepted') or _is_expired(inv):
+                raise HTTPException(status_code=404, detail="This invitation has expired or was already used")
+            return trip, inv
     raise HTTPException(status_code=404, detail="Invitation not found or expired")
+
 
 
 # --- Shared trips listing ---

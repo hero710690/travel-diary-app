@@ -1,5 +1,6 @@
 import apiClient from './api';
 import { API_ENDPOINTS } from '../config/api';
+import { authService } from './auth';
 
 // Enhanced invitation types for co-editing
 export interface InvitationLink {
@@ -73,7 +74,7 @@ class InvitationService {
       return response.data.invitation;
     } catch (error: any) {
       console.error('❌ Failed to create invitation link:', error);
-      throw new Error(error.response?.data?.message || 'Failed to create invitation link');
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to create invitation link');
     }
   }
 
@@ -90,7 +91,7 @@ class InvitationService {
       return response.data;
     } catch (error: any) {
       console.error('❌ Failed to get invitation details:', error);
-      throw new Error(error.response?.data?.message || 'Failed to get invitation details');
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to get invitation details');
     }
   }
 
@@ -107,18 +108,19 @@ class InvitationService {
     };
   }> {
     try {
-      console.log('👤 Registering user with invite:', { 
-        email: request.email, 
-        invite_token: request.invite_token 
+      // Create the account, sign in with it, then join the trip
+      const { user, token } = await authService.register({
+        email: request.email,
+        password: request.password,
+        nickname: request.name,
       });
-      
-      const response = await apiClient.post(API_ENDPOINTS.AUTH.REGISTER_WITH_INVITE, request);
-      
-      console.log('✅ User registered with invite successfully:', response.data);
-      return response.data;
+      authService.storeAuthData(user, token);
+      const joined = await this.acceptInvitation(request.invite_token);
+      return { user, token, trip_access: { trip_id: joined.trip_id, role: joined.role, permissions: joined.permissions } };
     } catch (error: any) {
       console.error('❌ Failed to register with invite:', error);
-      throw new Error(error.response?.data?.message || 'Failed to register with invitation');
+      if (error instanceof Error && !(error as any).response) throw error;
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to register with invitation');
     }
   }
 
@@ -134,7 +136,7 @@ class InvitationService {
     try {
       console.log('✅ Accepting invitation:', { token });
       
-      const response = await apiClient.post('/invite/accept', {
+      const response = await apiClient.post(API_ENDPOINTS.INVITATIONS.ACCEPT, {
         invite_token: token
       });
       
@@ -142,7 +144,7 @@ class InvitationService {
       return response.data;
     } catch (error: any) {
       console.error('❌ Failed to accept invitation:', error);
-      throw new Error(error.response?.data?.message || 'Failed to accept invitation');
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to accept invitation');
     }
   }
 
@@ -181,7 +183,7 @@ class InvitationService {
       return response.data.invitations;
     } catch (error: any) {
       console.error('❌ Failed to get pending invitations:', error);
-      throw new Error(error.response?.data?.message || 'Failed to get pending invitations');
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to get pending invitations');
     }
   }
 
@@ -194,7 +196,7 @@ class InvitationService {
       console.log('✅ Invitation revoked successfully');
     } catch (error: any) {
       console.error('❌ Failed to revoke invitation:', error);
-      throw new Error(error.response?.data?.message || 'Failed to revoke invitation');
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to revoke invitation');
     }
   }
 }

@@ -17,9 +17,11 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import toast from 'react-hot-toast';
 
 const InvitationPage: React.FC = () => {
-  const { token } = useParams<{ token: string }>();
+  const { token: tokenParam } = useParams<{ token: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  // Older links looked like /invite/accept?token=...
+  const token = (tokenParam === 'accept' && searchParams.get('token')) || tokenParam;
   const { user, login, setUser } = useAuth();
   
   const [showRegistration, setShowRegistration] = useState(false);

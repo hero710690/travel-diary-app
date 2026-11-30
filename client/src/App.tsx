@@ -19,7 +19,6 @@ import ProfilePage from './pages/ProfilePage';
 import SharedTripPage from './pages/SharedTripPage';
 import SharedTripEditPage from './pages/SharedTripEditPage';
 import ItinerarySheetPage from './pages/ItinerarySheetPage';
-import InviteResponsePage from './pages/InviteResponsePage';
 import InvitationPage from './pages/InvitationPage';
 import EmailVerificationPage from './pages/EmailVerificationPage';
 import AddBusPage from './pages/AddBusPage';
@@ -151,8 +150,8 @@ function AppRoutes() {
         {/* Email Verification Route (no auth required) */}
         <Route path="/verify-email/:token" element={<EmailVerificationPage />} />
         
-        {/* Invite Response Routes (no auth required) */}
-        <Route path="/invite/:action" element={<InviteResponsePage />} />
+        {/* Invitation links (no auth required; the page offers login/sign-up) */}
+        <Route path="/invite/:token" element={<InvitationPage />} />
 
         {/* Test Route for debugging */}
         <Route path="/test" element={<TestPage />} />
