@@ -139,7 +139,8 @@ class CollaborationService {
       return response.data.trip;
     } catch (error: any) {
       console.error('❌ Failed to get shared trip:', error);
-      throw new Error(error.response?.data?.message || 'Failed to access shared trip');
+      // FastAPI puts the reason in `detail` (e.g. "Password required" / "Incorrect password")
+      throw new Error(error.response?.data?.detail || error.response?.data?.message || 'Failed to access shared trip');
     }
   }
 

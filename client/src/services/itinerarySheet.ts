@@ -179,11 +179,11 @@ export const sheetUrl = (token: string, password?: string): string =>
 
 export const itinerarySheetService = {
   /** One Google photo per place in the shared trip ({place_id: photo}); empty on failure. */
-  getPhotos: async (token: string): Promise<Record<string, SheetPhoto>> => {
+  getPhotos: async (token: string, password?: string): Promise<Record<string, SheetPhoto>> => {
     try {
       const response = await apiClient.get<{ photos: Record<string, SheetPhoto> }>(
         `${API_CONFIG.BASE_URL}${API_CONFIG.API_V1}/shared/${token}/photos`,
-        { timeout: 30000 }
+        { timeout: 30000, params: password ? { password } : undefined }
       );
       return response.data.photos || {};
     } catch {

@@ -154,8 +154,8 @@ const ItinerarySheetPage: React.FC = () => {
     { enabled: !!token, retry: false }
   );
   const { data: photos = {} } = useQuery(
-    ['sharedTripSheetPhotos', token],
-    () => itinerarySheetService.getPhotos(token!),
+    ['sharedTripSheetPhotos', token, password],
+    () => itinerarySheetService.getPhotos(token!, password),
     { enabled: !!trip, retry: false, staleTime: 30 * 60 * 1000 }
   );
 
@@ -204,7 +204,11 @@ const ItinerarySheetPage: React.FC = () => {
   if (error || !trip) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 px-4 text-center">
-        <p className="text-gray-700 mb-4">找不到這個行程表，分享連結可能已失效。</p>
+        <p className="text-gray-700 mb-4">
+          {/password/i.test((error as any)?.message || '')
+            ? '這個行程表有密碼保護，請從分享頁輸入密碼後再開啟。'
+            : '找不到這個行程表，分享連結可能已失效。'}
+        </p>
         <Link to={backToShare} className="text-blue-600 hover:underline">回到分享頁</Link>
       </div>
     );

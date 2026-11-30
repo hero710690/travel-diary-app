@@ -332,6 +332,11 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - Share link security fixes** 🔒
+- `GET /shared/{token}` (and `/shared/{token}/photos`) now reject expired links (404) and enforce the share password: 401 "Password required" / "Incorrect password". Previously a password-protected link opened without the password
+- `GET /trips/{id}/share` is owner-only (403 otherwise); it returns the share password
+- Shared trip page: password form submits on "Access Trip" (not on every keystroke), closes after the right password, shows "Incorrect password"
+
 ### **2026-11-30 - Itinerary Sheet (精美行程表)** 🆕 **NEW**
 A photo-rich, printable itinerary for travel companions, on the existing share link.
 - **URL**: `/shared/{token}/sheet` (same token and `?password=` as the share link). Entry points: "精美行程表" button on the shared trip page and a row in the Share dialog (open / copy)

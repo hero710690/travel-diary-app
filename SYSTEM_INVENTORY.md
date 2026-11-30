@@ -557,7 +557,8 @@ interface User {
 
 ### AI Endpoints
 - `POST /api/v1/trips/:id/ai/health-check` - Check one day (body: `day`, `items[]` with id/title/time/duration/type/place_id/lat/lng); returns issues with apply-able actions, travel segments, unchecked item ids. Read-only, nothing is stored.
-- `GET /api/v1/shared/:token/photos` - Public (share token): `{photos: {place_id: {url, attribution}}}` for the places in that shared trip; 404 if the link doesn't exist or expired; `Cache-Control: public, s-maxage=21600`.
+- `GET /api/v1/shared/:token` - Public (share token): the shared trip; 404 if missing/expired; for password-protected links `?password=` is required (401 `Password required` / `Incorrect password`).
+- `GET /api/v1/shared/:token/photos` - Public (share token, same expiry/password rules): `{photos: {place_id: {url, attribution}}}` for the places in that shared trip; 404 if the link doesn't exist or expired; `Cache-Control: public, s-maxage=21600`.
 - `POST /api/v1/trips/:id/ai/rain-plan` - Rain plan for one day (body: `day`, `items[]`); returns the forecast (within 10 days) and, per item, exposure (outdoor/partly/indoor/unknown), a note and up to 2 indoor alternatives. Read-only, nothing is stored.
 - `POST /api/v1/trips/:id/ai/gap-suggestions` - Suggest places for a free slot (body: `day`, `items[]`, `after_item_id`, `before_item_id`, `start`, `end`, `category` all/sight/cafe/shopping/food/wishlist, `wishlist[]` with place_id/name/lat/lng/interest/rating); returns up to 3 real Google places with suggested start/duration, travel in/out, today's hours, warnings and a reason. Read-only, nothing is stored.
 

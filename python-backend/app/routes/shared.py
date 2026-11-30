@@ -104,6 +104,9 @@ async def get_share_link(trip_id: str, current_user: User = Depends(get_current_
         raise HTTPException(status_code=404, detail="Trip not found")
 
     trip = doc.to_dict()
+    if trip.get('user_id') != str(current_user.id):
+        # The response includes the share password, so only the owner (who created the link) may read it
+        raise HTTPException(status_code=403, detail="Only the trip owner can view share links")
     share_links = trip.get('share_links', [])
     if not share_links:
         raise HTTPException(status_code=404, detail="No share link found")
@@ -391,26 +394,10 @@ async def get_shared_trips(current_user: User = Depends(get_current_user)):
 
 
 @router.get("/shared/{share_token}")
-async def get_shared_trip(share_token: str):
-    """Get a shared trip by share token (public, no auth required)"""
+async def get_shared_trip(share_token: str, password: Optional[str] = None):
+    """Get a shared trip by share token (public; the link must not be expired, and needs its password if set)"""
     try:
-        db = firestore_client.db
-        all_trips = db.collection('trips').get()
-        target_trip = None
-        target_link = None
-
-        for doc in all_trips:
-            trip = doc.to_dict()
-            for link in trip.get('share_links', []):
-                if link.get('token') == share_token:
-                    target_trip = trip
-                    target_link = link
-                    break
-            if target_trip:
-                break
-
-        if not target_trip or not target_link:
-            raise HTTPException(status_code=404, detail="Share link not found or expired")
+        target_trip, target_link = _resolve_share(share_token, password)
 
         permissions = target_link.get('permissions', target_link.get('settings', {}))
 
@@ -470,15 +457,28 @@ def _find_active_share(share_token: str):
     return None, None
 
 
+def _resolve_share(share_token: str, password: Optional[str]):
+    """(trip, link) for a usable share link: 404 if missing/expired, 401 if its password is missing or wrong."""
+    trip, link = _find_active_share(share_token)
+    if not trip:
+        raise HTTPException(status_code=404, detail="Share link not found or expired")
+    settings_ = link.get('settings', {}) or {}
+    expected = settings_.get('password') or ''
+    if settings_.get('password_protected') and expected:
+        if not password:
+            raise HTTPException(status_code=401, detail="Password required")
+        if not secrets.compare_digest(password.encode(), expected.encode()):
+            raise HTTPException(status_code=401, detail="Incorrect password")
+    return trip, link
+
+
 @router.get("/shared/{share_token}/photos")
-async def get_shared_trip_photos(share_token: str):
+async def get_shared_trip_photos(share_token: str, password: Optional[str] = None):
     """One Google photo per place in a shared trip, for the itinerary sheet (public via the share link).
 
     Only places that are in the trip are looked up, so the endpoint can't be used to fetch arbitrary photos.
     """
-    trip, link = _find_active_share(share_token)
-    if not trip:
-        raise HTTPException(status_code=404, detail="Share link not found or expired")
+    trip, link = _resolve_share(share_token, password)
 
     place_ids = []
     for item in trip.get('itinerary', []):
