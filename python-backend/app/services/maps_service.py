@@ -1,0 +1,154 @@
+"""Server-side Google Maps Platform calls (Places API (New), Routes API) authenticated with ADC.
+
+Same credentials as Firestore/Gemini: the Cloud Run service account in production,
+`gcloud auth application-default login` locally. No API key is used.
+"""
+import asyncio
+import math
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
+
+import google.auth
+import httpx
+from google.auth.transport.requests import Request
+
+PLACES_URL = "https://places.googleapis.com/v1/places/{place_id}"
+ROUTE_MATRIX_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
+_SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+_CACHE_TTL_SECONDS = 24 * 3600
+
+LatLng = Tuple[float, float]
+
+
+@dataclass
+class PlaceHours:
+    business_status: Optional[str]          # OPERATIONAL / CLOSED_TEMPORARILY / CLOSED_PERMANENTLY
+    periods: Optional[List[Dict[str, Any]]]  # regularOpeningHours.periods; None = no hours data
+
+
+@dataclass
+class Travel:
+    minutes: int
+    mode: str        # walk / transit / drive
+    estimated: bool  # True when transit time is estimated from driving time (e.g. Japan has no transit data)
+
+
+class _AdcAuth:
+    def __init__(self) -> None:
+        self._creds = None
+        self._lock = asyncio.Lock()
+
+    async def headers(self) -> Dict[str, str]:
+        async with self._lock:
+            if self._creds is None:
+                self._creds, _ = await asyncio.to_thread(google.auth.default, scopes=_SCOPES)
+            if not self._creds.valid:
+                await asyncio.to_thread(self._creds.refresh, Request())
+        headers = {"Authorization": f"Bearer {self._creds.token}"}
+        quota_project = getattr(self._creds, "quota_project_id", None)
+        if quota_project:  # user credentials locally need an explicit billing project
+            headers["X-Goog-User-Project"] = quota_project
+        return headers
+
+
+_auth = _AdcAuth()
+_cache: Dict[Any, Tuple[float, Any]] = {}
+
+
+def _cache_get(key: Any) -> Tuple[bool, Any]:
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < _CACHE_TTL_SECONDS:
+        return True, hit[1]
+    return False, None
+
+
+def _cache_set(key: Any, value: Any) -> None:
+    _cache[key] = (time.monotonic(), value)
+
+
+def haversine_km(a: LatLng, b: LatLng) -> float:
+    lat1, lng1, lat2, lng2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 2 * 6371 * math.asin(math.sqrt(h))
+
+
+async def get_place_hours(place_id: str, client: httpx.AsyncClient) -> Optional[PlaceHours]:
+    """Opening hours for a Google place ID. Returns None when the place is unknown or the call fails."""
+    key = ("place", place_id)
+    found, cached = _cache_get(key)
+    if found:
+        return cached
+    try:
+        resp = await client.get(
+            PLACES_URL.format(place_id=place_id),
+            headers={**await _auth.headers(), "X-Goog-FieldMask": "businessStatus,regularOpeningHours.periods"},
+        )
+    except httpx.HTTPError:
+        return None
+    if resp.status_code in (400, 404):  # not a real Google place ID (e.g. custom item)
+        _cache_set(key, None)
+        return None
+    if resp.status_code != 200:
+        return None
+    data = resp.json()
+    result = PlaceHours(
+        business_status=data.get("businessStatus"),
+        periods=(data.get("regularOpeningHours") or {}).get("periods"),
+    )
+    _cache_set(key, result)
+    return result
+
+
+async def _matrix_minutes(origin: LatLng, dest: LatLng, mode: str, client: httpx.AsyncClient) -> Optional[int]:
+    key = ("route", round(origin[0], 4), round(origin[1], 4), round(dest[0], 4), round(dest[1], 4), mode)
+    found, cached = _cache_get(key)
+    if found:
+        return cached
+
+    def waypoint(p: LatLng) -> Dict[str, Any]:
+        return {"waypoint": {"location": {"latLng": {"latitude": p[0], "longitude": p[1]}}}}
+
+    try:
+        resp = await client.post(
+            ROUTE_MATRIX_URL,
+            json={"origins": [waypoint(origin)], "destinations": [waypoint(dest)], "travelMode": mode},
+            headers={**await _auth.headers(), "X-Goog-FieldMask": "duration,condition"},
+        )
+    except httpx.HTTPError:
+        return None
+    if resp.status_code != 200:
+        return None
+    elements = resp.json()
+    element = elements[0] if isinstance(elements, list) and elements else {}
+    minutes = None
+    if element.get("condition") == "ROUTE_EXISTS" and str(element.get("duration", "")).endswith("s"):
+        minutes = max(1, math.ceil(int(element["duration"][:-1]) / 60))
+    _cache_set(key, minutes)
+    return minutes
+
+
+async def get_travel(origin: LatLng, dest: LatLng, client: httpx.AsyncClient) -> Optional[Travel]:
+    """Realistic travel time between two points for a tourist: walk if short, else public transport."""
+    if haversine_km(origin, dest) < 0.05:
+        return Travel(minutes=1, mode="walk", estimated=False)
+    walk, transit = await asyncio.gather(
+        _matrix_minutes(origin, dest, "WALK", client),
+        _matrix_minutes(origin, dest, "TRANSIT", client),
+    )
+    if walk is not None and walk <= 20:
+        return Travel(walk, "walk", False)
+    candidates = []
+    if transit is not None:
+        candidates.append(Travel(transit, "transit", False))
+    if walk is not None and walk <= 30:
+        candidates.append(Travel(walk, "walk", False))
+    if candidates:
+        return min(candidates, key=lambda t: t.minutes)
+    # No transit data (Google has none for Japan via API): estimate from driving time
+    drive = await _matrix_minutes(origin, dest, "DRIVE", client)
+    if drive is not None:
+        return Travel(minutes=round(drive * 1.2 + 8), mode="transit", estimated=True)
+    if walk is not None:
+        return Travel(walk, "walk", False)
+    return None

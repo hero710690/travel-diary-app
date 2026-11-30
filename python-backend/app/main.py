@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from .core.config import settings
 from .database import close_database_connection
-from .routes import auth_router, trips_router, shared_router
+from .routes import auth_router, trips_router, shared_router, ai_router
 
 
 @asynccontextmanager
@@ -40,6 +40,7 @@ app.add_middleware(
 app.include_router(auth_router, prefix=settings.API_V1_STR)
 app.include_router(shared_router, prefix=settings.API_V1_STR)
 app.include_router(trips_router, prefix=settings.API_V1_STR)
+app.include_router(ai_router, prefix=settings.API_V1_STR)
 
 
 @app.get("/")
