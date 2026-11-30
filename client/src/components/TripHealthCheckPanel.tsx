@@ -40,6 +40,64 @@ const SEVERITY_ICONS: Record<HealthSeverity, React.ComponentType<React.SVGProps<
   info: InformationCircleIcon,
 };
 
+/** One issue with its actions; shared by the day health check and the whole-trip check. */
+export const IssueCard: React.FC<{
+  issue: HealthCheckIssue;
+  focused?: boolean;
+  label?: string;          // e.g. "Day 2", shown before the severity
+  onApply: (issue: HealthCheckIssue, action: HealthCheckAction) => void;
+  onIgnore: (issue: HealthCheckIssue) => void;
+  onFocus: (issue: HealthCheckIssue) => void;
+}> = ({ issue, focused, label, onApply, onIgnore, onFocus }) => {
+  const style = SEVERITY_STYLES[issue.severity];
+  const Icon = SEVERITY_ICONS[issue.severity];
+  return (
+    <div
+      className={`p-3 rounded-lg border text-left ${style.card} ${
+        focused ? 'ring-2 ring-blue-300' : ''
+      }`}
+    >
+      <div className="flex items-start">
+        <Icon className={`h-5 w-5 mr-2 mt-0.5 flex-shrink-0 ${style.text}`} />
+        <div className="flex-1 min-w-0 space-y-1">
+          <span className={`text-xs font-semibold ${style.text}`}>{label ? `${label} · ` : ''}{style.label}</span>
+          <button
+            onClick={() => onFocus(issue)}
+            className="block text-sm font-semibold text-gray-900 text-left hover:underline"
+          >
+            {issue.title}
+          </button>
+          <p className="text-sm text-gray-700">{issue.description}</p>
+          {issue.sources.length > 0 && (
+            <p className="text-xs text-gray-500">資料來源：{issue.sources.join('、')}</p>
+          )}
+          <div className="flex flex-wrap gap-2 pt-1">
+            {issue.actions.map((action) => (
+              <button
+                key={action.label}
+                onClick={() => onApply(issue, action)}
+                className={
+                  action.primary
+                    ? 'px-3 py-1.5 bg-blue-600 text-white text-xs rounded hover:bg-blue-700'
+                    : 'px-3 py-1.5 bg-white border border-gray-300 text-gray-700 text-xs rounded hover:bg-gray-50'
+                }
+              >
+                {action.label}
+              </button>
+            ))}
+            <button
+              onClick={() => onIgnore(issue)}
+              className="px-2 py-1.5 text-gray-600 text-xs hover:text-gray-800"
+            >
+              忽略
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const LOADING_STEPS = ['讀取這一天的行程', '查詢每個地點當天的營業時間', '計算行程之間的交通時間', '檢查路線順序並整理建議'];
 
 const TripHealthCheckPanel: React.FC<TripHealthCheckPanelProps> = ({
@@ -153,56 +211,16 @@ const TripHealthCheckPanel: React.FC<TripHealthCheckPanelProps> = ({
           )}
 
           <div className="space-y-3">
-            {openIssues.map((issue) => {
-              const style = SEVERITY_STYLES[issue.severity];
-              const Icon = SEVERITY_ICONS[issue.severity];
-              return (
-                <div
-                  key={issue.id}
-                  className={`p-3 rounded-lg border text-left ${style.card} ${
-                    focusedIssueId === issue.id ? 'ring-2 ring-blue-300' : ''
-                  }`}
-                >
-                  <div className="flex items-start">
-                    <Icon className={`h-5 w-5 mr-2 mt-0.5 flex-shrink-0 ${style.text}`} />
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <span className={`text-xs font-semibold ${style.text}`}>{style.label}</span>
-                      <button
-                        onClick={() => onFocus(issue)}
-                        className="block text-sm font-semibold text-gray-900 text-left hover:underline"
-                      >
-                        {issue.title}
-                      </button>
-                      <p className="text-sm text-gray-700">{issue.description}</p>
-                      {issue.sources.length > 0 && (
-                        <p className="text-xs text-gray-500">資料來源：{issue.sources.join('、')}</p>
-                      )}
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {issue.actions.map((action) => (
-                          <button
-                            key={action.label}
-                            onClick={() => onApply(issue, action)}
-                            className={
-                              action.primary
-                                ? 'px-3 py-1.5 bg-blue-600 text-white text-xs rounded hover:bg-blue-700'
-                                : 'px-3 py-1.5 bg-white border border-gray-300 text-gray-700 text-xs rounded hover:bg-gray-50'
-                            }
-                          >
-                            {action.label}
-                          </button>
-                        ))}
-                        <button
-                          onClick={() => onIgnore(issue)}
-                          className="px-2 py-1.5 text-gray-600 text-xs hover:text-gray-800"
-                        >
-                          忽略
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            {openIssues.map((issue) => (
+              <IssueCard
+                key={issue.id}
+                issue={issue}
+                focused={focusedIssueId === issue.id}
+                onApply={onApply}
+                onIgnore={onIgnore}
+                onFocus={onFocus}
+              />
+            ))}
           </div>
 
           {openIssues.length === 0 && (

@@ -23,6 +23,7 @@ FEATURE_COST = {
     "health_check": 3,
     "rain_plan": 3,
     "gap_suggestions": 1,
+    "trip_check": 3,   # minimum; the whole-trip check passes its own cost (2 per day, max 15)
 }
 # Daily points per tier; None = unlimited. Unknown tiers get the free budget.
 TIER_DAILY_POINTS = {
@@ -101,10 +102,10 @@ def daily_limit(tier: Optional[str]) -> Optional[int]:
 class AiQuota:
     """`async with AiQuota(user, "health_check"):` charges before the work and refunds if it fails."""
 
-    def __init__(self, user, feature: str):
+    def __init__(self, user, feature: str, cost: Optional[int] = None):
         self.user_id = str(user.id)
         self.tier = getattr(user, "tier", None) or DEFAULT_TIER
-        self.cost = FEATURE_COST[feature]
+        self.cost = cost if cost is not None else FEATURE_COST[feature]
         self.key, self.day = today_key(self.user_id)
         self.charged = False
 

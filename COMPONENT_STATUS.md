@@ -37,6 +37,13 @@
 - **DashboardPage.tsx** - User dashboard
 - **AuthContext.tsx** - Authentication state
 
+### 🆕 **NEW COMPONENTS** - Whole-trip Check by City (2026-11-30)
+- **TripCheckPanel.tsx** - city sections (collapsible, severity counts), connections section, handled list
+- **TripHealthCheckPanel.tsx** (updated) - issue card extracted as exported `IssueCard` (shared with TripCheckPanel); same look
+- **tripCheck.ts** - API call (items with day and arrival/departure city), `tripSignature`, `formatDayRange`
+- **TripPlanningPage.tsx** (updated) - "整趟健檢（依城市）" button, state, apply with undo, badges across days, map overlay of the focused day
+- Backend: `services/trip_check_service.py`, `models/trip_check.py`, `allowed_move_days` in `run_health_check`, locality/region in `maps_service.get_place_hours`, per-request cost in `AiQuota`
+
 ### 🆕 **NEW COMPONENTS** - Itinerary Sheet (2026-11-30)
 - **ItinerarySheetPage.tsx** - `/shared/:token/sheet`: cover, day overview, per-day photo timeline, transport cards, hotel per night, print/PDF layout
 - **itinerarySheet.ts** - `buildSheetDays` (raw shared trip → day sections), photo fetch, `sheetUrl`

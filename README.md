@@ -332,6 +332,17 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - Whole-trip health check by city (整趟健檢)** 🆕 **NEW**
+Check the whole itinerary at once, grouped by city.
+- **Entry point**: "整趟健檢（依城市）" button next to the Daily Itinerary title
+- **Cities**: days are grouped into stays from their places' Google address and distance (Tokyo wards → Tokyo; a day trip becomes its own stay); a travel day belongs to the city it arrives in; Gemini names cities in Chinese
+- **Per day**: the regular day check runs for every day; "move to Day N" for closed days only suggests days in the same city
+- **Within a city**: hotel more than 45 min from the day's last stop, a place much closer to another day's places (move it), very full vs very light days
+- **Between cities**: time before a train/bus (45 min) or flight (150 min), time after arriving (20 / 60 min), nights without a hotel; Gemini adds notes on days per city and luggage on travel days
+- **UI**: panel in the Map View card with one section per city plus "城市之間的移動與住宿"; clicking an issue jumps the itinerary to that day and shows it on the map; apply/undo like the day check
+- **Quota**: 2 points per day with items (min 3, max 15). API `POST /api/v1/trips/{trip_id}/ai/trip-check`
+- **Tests**: `python-backend/tests/test_trip_check.py`
+
 ### **2026-11-30 - Share link fixes (update, revoke, renew, edit link)** 🔧
 - `PUT /trips/{id}/share` (new): change settings and renew the expiry by 30 days, keeping the same URL. `DELETE /trips/{id}/share` (new): revoke all links. Both owner-only. Previously the Share dialog's Update/Revoke called endpoints that didn't exist
 - `GET /trips/{id}/share` returns `expired`; the Share dialog shows the expiry date and an "expired, click Update Link to renew" notice (links older than 30 days stopped opening once expiry was enforced)

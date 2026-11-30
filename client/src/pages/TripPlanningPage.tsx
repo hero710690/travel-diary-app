@@ -22,6 +22,8 @@ import ShareModal from '../components/ShareModal';
 import TripHealthCheckPanel, { IssueResolution } from '../components/TripHealthCheckPanel';
 import GapSuggestionPanel from '../components/GapSuggestionPanel';
 import RainPlanPanel from '../components/RainPlanPanel';
+import TripCheckPanel from '../components/TripCheckPanel';
+import { tripCheckService, tripSignature, TripCheckResult, TripIssue } from '../services/tripCheck';
 import {
   applyRainAlternative,
   rainPlanService,
@@ -59,6 +61,7 @@ import {
   BuildingOfficeIcon,
   XMarkIcon,
   ShareIcon,
+  ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
 
 interface Place {
@@ -581,6 +584,16 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   const [rainSwapped, setRainSwapped] = useState<Record<string, string>>({});
   const [rainFocusItemId, setRainFocusItemId] = useState<string | null>(null);
   const rainRequestRef = useRef(0);
+  // Whole-trip check grouped by city (整趟健檢) - same Map View card slot
+  const [tripCheck, setTripCheck] = useState<{
+    status: 'loading' | 'done' | 'error';
+    result?: TripCheckResult;
+    error?: string;
+    signature?: string;
+  } | null>(null);
+  const [tripResolutions, setTripResolutions] = useState<Record<string, IssueResolution>>({});
+  const [tripFocus, setTripFocus] = useState<{ issueId: string; day: number | null; itemId: string | null } | null>(null);
+  const tripRequestRef = useRef(0);
 
   // Get visible days based on timeline selection
   const getVisibleDays = () => {
@@ -1256,6 +1269,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     if (!id) return;
     closeGapPanel();
     closeRainPlan();
+    closeTripCheck();
     const requestId = ++healthRequestRef.current;
     const dayItems = itinerary.filter(item => item.day === dayNumber);
     setHealthCheck({ day: dayNumber, status: 'loading' });
@@ -1415,6 +1429,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   const openGapPanel = (gap: ItineraryGap) => {
     if (healthCheck) closeHealthCheck();
     if (rainPlan) closeRainPlan();
+    if (tripCheck) closeTripCheck();
     setGapAddedPlaceIds([]);
     setGapFocusPlaceId(null);
     runGapSuggestions(gap, 'all');
@@ -1522,6 +1537,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     if (!id) return;
     if (healthCheck) closeHealthCheck();
     if (gapPanel) closeGapPanel();
+    if (tripCheck) closeTripCheck();
     const requestId = ++rainRequestRef.current;
     setRainPlan({ day: dayNumber, status: 'loading' });
     setRainSwapped({});
@@ -1616,6 +1632,123 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
       },
     };
   }, [rainPlan, rainSwapped, rainFocusItemId, itinerary]);
+
+  // ---- Whole-trip check (by city) ----
+  const runTripCheck = async () => {
+    if (!id) return;
+    if (healthCheck) closeHealthCheck();
+    if (gapPanel) closeGapPanel();
+    if (rainPlan) closeRainPlan();
+    const requestId = ++tripRequestRef.current;
+    setTripCheck({ status: 'loading' });
+    setTripResolutions({});
+    setTripFocus(null);
+    try {
+      const result = await tripCheckService.checkTrip(id, itinerary);
+      if (requestId !== tripRequestRef.current) return; // a newer check was started
+      setTripCheck({ status: 'done', result, signature: tripSignature(itinerary) });
+    } catch (error: any) {
+      if (requestId !== tripRequestRef.current) return;
+      const message = error?.code === 'ECONNABORTED'
+        ? '檢查逾時，請稍後再試。'
+        : error?.response?.data?.detail || '整趟健檢失敗，請稍後再試。';
+      setTripCheck({ status: 'error', error: typeof message === 'string' ? message : '整趟健檢失敗，請稍後再試。' });
+    }
+  };
+
+  const closeTripCheck = () => {
+    tripRequestRef.current++;
+    setTripCheck(null);
+    setTripResolutions({});
+    setTripFocus(null);
+  };
+
+  const handleApplyTripAction = (issue: HealthCheckIssue, action: HealthCheckAction) => {
+    if (!tripCheck) return;
+    const previousItinerary = itinerary;
+    const previousResolutions = tripResolutions;
+    const previousSignature = tripCheck.signature;
+    const next = applyHealthAction(itinerary, action);
+    setItinerary(next);
+    setTripResolutions({ ...tripResolutions, [issue.id]: 'applied' });
+    setTripCheck({ ...tripCheck, signature: tripSignature(next) });
+    toast((t) => (
+      <span className="flex items-center gap-3 text-sm">
+        已套用：{action.label}
+        <button
+          className="px-2 py-0.5 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
+          onClick={() => {
+            setItinerary(previousItinerary);
+            setTripResolutions(previousResolutions);
+            setTripCheck(current => (current ? { ...current, signature: previousSignature } : current));
+            toast.dismiss(t.id);
+          }}
+        >
+          復原
+        </button>
+      </span>
+    ), { duration: 6000 });
+  };
+
+  const handleFocusTripIssue = (issue: HealthCheckIssue) => {
+    const day = (issue as TripIssue).day || null;
+    setTripFocus({ issueId: issue.id, day, itemId: issue.item_ids[0] || null });
+    if (day) {
+      setSelectedDay(day);   // jump the itinerary to that day
+      setShowAllDays(false);
+    }
+  };
+
+  const openTripIssuesByItem = (() => {
+    const map: Record<string, HealthCheckIssue[]> = {};
+    if (tripCheck?.status !== 'done' || !tripCheck.result) return map;
+    [...tripCheck.result.cities.flatMap(c => c.issues), ...tripCheck.result.connections]
+      .filter(issue => !tripResolutions[issue.id])
+      .forEach(issue => issue.item_ids.forEach(itemId => { (map[itemId] = map[itemId] || []).push(issue); }));
+    return map;
+  })();
+
+  const isTripCheckStale = !!tripCheck && tripCheck.status === 'done' && tripCheck.signature !== tripSignature(itinerary);
+
+  // Map overlay for the trip check: the focused (or first flagged) day's stops, ringed by their worst open issue
+  const tripOverlay = useMemo<HealthOverlay | undefined>(() => {
+    if (!tripCheck || tripCheck.status !== 'done' || !tripCheck.result) return undefined;
+    const openIssues = [...tripCheck.result.cities.flatMap(c => c.issues), ...tripCheck.result.connections]
+      .filter(i => !tripResolutions[i.id]);
+    const day = tripFocus?.day || openIssues.find(i => i.day)?.day || tripCheck.result.cities[0]?.days[0];
+    if (!day) return undefined;
+    const ringBySeverity: Record<string, string> = { error: '#dc2626', warning: '#f59e0b', info: '#1d4ed8' };
+    const rank: Record<string, number> = { error: 0, warning: 1, info: 2 };
+    const stops = itinerary
+      .filter(item => item.day === day && item.type !== 'accommodation' && !['flight', 'bus', 'train'].includes(item.type))
+      .map(item => ({ item, c: item.location?.coordinates || item.place?.coordinates }))
+      .filter(({ c }) => c && typeof c.lat === 'number' && typeof c.lng === 'number')
+      .sort((a, b) => (a.item.time || '').localeCompare(b.item.time || ''));
+    if (!stops.length) return undefined;
+    return {
+      fitKey: `trip-${day}`,
+      stops: stops.map(({ item, c }, index) => {
+        const worst = openIssues.filter(i => i.item_ids.includes(item.id)).sort((a, b) => rank[a.severity] - rank[b.severity])[0];
+        return {
+          id: item.id,
+          position: { lat: c!.lat, lng: c!.lng },
+          label: String(index + 1),
+          title: `Day ${day} · ${index + 1}. ${item.title}${worst ? `（${worst.badge}）` : ''}`,
+          ringColor: worst ? ringBySeverity[worst.severity] : undefined,
+          highlighted: tripFocus?.itemId === item.id,
+        };
+      }),
+      segments: stops.slice(1).map(({ c }, index) => ({
+        from: { lat: stops[index].c!.lat, lng: stops[index].c!.lng },
+        to: { lat: c!.lat, lng: c!.lng },
+        color: '#3b82f6',
+      })),
+      onStopClick: (itemId: string) => {
+        const issue = openIssues.find(i => i.item_ids.includes(itemId));
+        setTripFocus({ issueId: issue?.id || '', day, itemId });
+      },
+    };
+  }, [tripCheck, tripResolutions, tripFocus, itinerary]);
 
   const handleUpdateDayNotes = async (day: number, notes: string) => {
     if (!tripData || !id) return;
@@ -2730,8 +2863,27 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 </div>
               )}
 
+              {/* Whole-trip check panel - same slot as the other AI panels */}
+              {tripCheck && !healthCheck && !gapPanel && !rainPlan && (
+                <div className="mb-4">
+                  <TripCheckPanel
+                    status={tripCheck.status}
+                    result={tripCheck.result}
+                    error={tripCheck.error}
+                    resolutions={tripResolutions}
+                    isStale={isTripCheckStale}
+                    focusedIssueId={tripFocus?.issueId}
+                    onApply={handleApplyTripAction}
+                    onIgnore={(issue) => { setTripResolutions(prev => ({ ...prev, [issue.id]: 'ignored' })); setTripFocus(null); }}
+                    onFocus={handleFocusTripIssue}
+                    onRerun={runTripCheck}
+                    onClose={closeTripCheck}
+                  />
+                </div>
+              )}
+
               {/* Search Places and Selected Places - responsive layout (kept mounted while an AI panel is open) */}
-              <div className={healthCheck || gapPanel || rainPlan ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
+              <div className={healthCheck || gapPanel || rainPlan || tripCheck ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
                 {/* Search Places - left side */}
                 <div>
                   <h3 className="text-md font-medium text-gray-800 mb-3 text-left">Search Places</h3>
@@ -2779,7 +2931,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 onPlaceSelect={handleMapPlaceSelect}
                 markers={getMapMarkers()}
                 className={`w-full h-96 rounded-lg ${!isMapReady ? 'opacity-50' : ''}`}
-                healthOverlay={healthOverlay || gapOverlay || rainOverlay}
+                healthOverlay={healthOverlay || gapOverlay || rainOverlay || tripOverlay}
               />
               
               {/* Map Legend */}
@@ -2802,7 +2954,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                     <div className="w-3 h-3 rounded-full bg-red-500 mr-2"></div>
                     <span className="text-gray-600">Search Results</span>
                   </div>
-                  {healthOverlay && (
+                  {(healthOverlay || (!gapOverlay && !rainOverlay && tripOverlay)) && (
                     <>
                       <div className="flex items-center">
                         <div className="w-3 h-3 rounded-full bg-blue-500 mr-2 ring-2 ring-amber-400"></div>
@@ -2852,10 +3004,22 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
           {/* Right Panel - Itinerary */}
           <div className="xl:col-span-1">
             <div className="bg-white rounded-lg shadow p-3 sm:p-4 lg:p-6">
-              <h2 className="text-base sm:text-lg font-medium text-gray-900 mb-4 flex items-center">
-                <CalendarIcon className="h-4 w-4 sm:h-5 sm:w-5 mr-2 flex-shrink-0" />
-                Daily Itinerary
-              </h2>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h2 className="text-base sm:text-lg font-medium text-gray-900 flex items-center">
+                  <CalendarIcon className="h-4 w-4 sm:h-5 sm:w-5 mr-2 flex-shrink-0" />
+                  Daily Itinerary
+                </h2>
+                {!isSharedMode && itinerary.length > 0 && (
+                  <button
+                    onClick={runTripCheck}
+                    disabled={tripCheck?.status === 'loading'}
+                    className="inline-flex items-center px-2.5 py-1 border border-blue-600 text-blue-700 bg-white text-xs font-medium rounded hover:bg-blue-50 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <ShieldCheckIcon className="h-4 w-4 mr-1" />
+                    {tripCheck?.status === 'loading' ? '檢查中…' : '整趟健檢（依城市）'}
+                  </button>
+                )}
+              </div>
               
               {/* Timeline Navigation */}
               {days.length > 0 && (
@@ -2965,10 +3129,10 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                         onHealthCheck={isSharedMode ? undefined : () => runHealthCheck(day.dayNumber)}
                         healthCheckLoading={healthCheck?.day === day.dayNumber && healthCheck.status === 'loading'}
                         healthCheckDone={healthCheck?.day === day.dayNumber && healthCheck.status === 'done'}
-                        healthIssuesByItem={healthCheck?.day === day.dayNumber ? openHealthIssuesByItem : undefined}
+                        healthIssuesByItem={healthCheck?.day === day.dayNumber ? openHealthIssuesByItem : tripCheck ? openTripIssuesByItem : undefined}
                         travelSegments={healthCheck?.day === day.dayNumber ? healthCheck.result?.travel : undefined}
-                        focusedItemId={healthCheck?.day === day.dayNumber ? healthFocus?.itemId : null}
-                        onFocusIssue={handleFocusHealthIssue}
+                        focusedItemId={healthCheck?.day === day.dayNumber ? healthFocus?.itemId : tripCheck ? tripFocus?.itemId : null}
+                        onFocusIssue={tripCheck && healthCheck?.day !== day.dayNumber ? handleFocusTripIssue : handleFocusHealthIssue}
                         onSuggestGap={isSharedMode ? undefined : openGapPanel}
                         activeGapKey={gapPanel?.gap.day === day.dayNumber ? gapPanel.gap.key : null}
                         onRainPlan={isSharedMode ? undefined : () => runRainPlan(day.dayNumber)}

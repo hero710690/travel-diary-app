@@ -156,7 +156,7 @@ interface User {
 #### **AI usage tier & quota (Firestore)** 🆕 2026-11-30
 - `users/{id}.tier`: `"free"` (default when missing) | `"friend"` | `"admin"`. Server-side only (backend `User.tier`); not accepted from registration or profile updates. Set with `python -m scripts.set_user_tier <email> <tier>`
 - `ai_usage/{user_id}_{YYYY-MM-DD}` (date in Asia/Taipei): `{user_id, date, points, updated_at}`, incremented in a transaction per AI request
-- Daily points: free 20, friend 100, admin unlimited. Cost: health check 3, rain plan 3, gap suggestions 1. Over the limit → HTTP 429 with a 中文 message and `Retry-After`
+- Daily points: free 20, friend 100, admin unlimited. Cost: health check 3, rain plan 3, gap suggestions 1, whole-trip check 2 per day (3–15). Over the limit → HTTP 429 with a 中文 message and `Retry-After`
 
 ---
 
@@ -566,6 +566,7 @@ interface User {
 - `GET /api/v1/shared/:token/permissions` - Public: `{trip, permissions: {can_view, can_edit}}`. `PUT /api/v1/shared/:token/itinerary` - Public, edit-enabled links only (403 otherwise; password rules apply): `{itinerary: [...]}`.
 - `GET /api/v1/shared/:token` - Public (share token): the shared trip; 404 if missing/expired; for password-protected links `?password=` is required (401 `Password required` / `Incorrect password`).
 - `GET /api/v1/shared/:token/photos` - Public (share token, same expiry/password rules): `{photos: {place_id: {url, attribution}}}` for the places in that shared trip; 404 if the link doesn't exist or expired; `Cache-Control: public, s-maxage=21600`.
+- `POST /api/v1/trips/:id/ai/trip-check` - Whole-trip check (body: `items[]` with `day`, optional `arrival_city`/`departure_city`); returns `cities[]` ({key, name, days, start_date, end_date, issues[] with `day`}), `connections[]`, `unchecked_item_ids`, `days_checked`. Quota: 2 points/day (3–15). Read-only.
 - `POST /api/v1/trips/:id/ai/rain-plan` - Rain plan for one day (body: `day`, `items[]`); returns the forecast (within 10 days) and, per item, exposure (outdoor/partly/indoor/unknown), a note and up to 2 indoor alternatives. Read-only, nothing is stored.
 - `POST /api/v1/trips/:id/ai/gap-suggestions` - Suggest places for a free slot (body: `day`, `items[]`, `after_item_id`, `before_item_id`, `start`, `end`, `category` all/sight/cafe/shopping/food/wishlist, `wishlist[]` with place_id/name/lat/lng/interest/rating); returns up to 3 real Google places with suggested start/duration, travel in/out, today's hours, warnings and a reason. Read-only, nothing is stored.
 

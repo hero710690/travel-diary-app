@@ -126,7 +126,8 @@ def _issue(type_: str, severity: str, items: List[str], badge: str, title: str, 
 
 # ---------- deterministic checks ----------
 
-def check_hours(slot: Slot, hours: PlaceHours, on: date, day: int, trip_days: int, start_date: str) -> Optional[HealthCheckIssue]:
+def check_hours(slot: Slot, hours: PlaceHours, on: date, day: int, trip_days: int, start_date: str,
+                allowed_days: Optional[set] = None) -> Optional[HealthCheckIssue]:
     it, wd = slot.item, WEEKDAYS_ZH[on.weekday()]
     src = ["Google 營業時間"]
     if hours.business_status == "CLOSED_PERMANENTLY":
@@ -146,7 +147,7 @@ def check_hours(slot: Slot, hours: PlaceHours, on: date, day: int, trip_days: in
         actions = []
         for d in sorted(range(1, trip_days + 1), key=lambda d: (abs(d - day), d < day)):
             other = trip_date(start_date, d)
-            if d == day or other is None:
+            if d == day or other is None or (allowed_days is not None and d not in allowed_days):
                 continue
             if any(s <= slot.start and slot.end <= e for s, e in open_intervals(hours.periods, other)):
                 actions.append(HealthCheckAction(label=f"移到 Day {d}（{WEEKDAYS_ZH[other.weekday()]}有開）",
@@ -351,7 +352,8 @@ async def enrich_with_gemini(issues: List[HealthCheckIssue], timeline: List[Slot
 # ---------- entry point ----------
 
 async def run_health_check(req: HealthCheckRequest, start_date: str, trip_days: int, destination: str,
-                           use_ai: bool = True) -> HealthCheckResponse:
+                           use_ai: bool = True, allowed_move_days: Optional[set] = None) -> HealthCheckResponse:
+    """`allowed_move_days` limits "move to Day N" suggestions (e.g. to the days spent in the same city)."""
     on = trip_date(start_date, req.day)
     timeline: List[Slot] = []
     for it in req.items:
@@ -377,7 +379,7 @@ async def run_health_check(req: HealthCheckRequest, start_date: str, trip_days: 
     issues: List[HealthCheckIssue] = []
     for slot, hours in zip(hour_slots, hours_results):
         if hours:
-            issue = check_hours(slot, hours, on, req.day, trip_days, start_date)
+            issue = check_hours(slot, hours, on, req.day, trip_days, start_date, allowed_move_days)
             if issue:
                 issues.append(issue)
 

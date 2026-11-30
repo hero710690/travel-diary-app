@@ -31,6 +31,8 @@ class PlaceHours:
     periods: Optional[List[Dict[str, Any]]]  # regularOpeningHours.periods; None = no hours data
     primary_type: Optional[str] = None       # e.g. park, museum (same Places SKU as the hours)
     types: Optional[List[str]] = None
+    locality: Optional[str] = None           # city, e.g. Wien / Taito City
+    admin_area: Optional[str] = None         # e.g. Tokyo / 京都府
 
 
 @dataclass
@@ -102,8 +104,9 @@ async def get_place_hours(place_id: str, client: httpx.AsyncClient) -> Optional[
     try:
         resp = await client.get(
             PLACES_URL.format(place_id=place_id),
+            params={"languageCode": "zh-TW"},
             headers={**await _auth.headers(),
-                     "X-Goog-FieldMask": "businessStatus,regularOpeningHours.periods,primaryType,types"},
+                     "X-Goog-FieldMask": "businessStatus,regularOpeningHours.periods,primaryType,types,addressComponents"},
         )
     except httpx.HTTPError:
         return None
@@ -113,11 +116,14 @@ async def get_place_hours(place_id: str, client: httpx.AsyncClient) -> Optional[
     if resp.status_code != 200:
         return None
     data = resp.json()
+    components = {t: c.get("longText") for c in data.get("addressComponents") or [] for t in c.get("types", [])}
     result = PlaceHours(
         business_status=data.get("businessStatus"),
         periods=(data.get("regularOpeningHours") or {}).get("periods"),
         primary_type=data.get("primaryType"),
         types=data.get("types"),
+        locality=components.get("locality") or components.get("postal_town"),
+        admin_area=components.get("administrative_area_level_1"),
     )
     _cache_set(key, result)
     return result
