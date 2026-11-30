@@ -14,7 +14,9 @@ const SharedTripEditPage: React.FC = () => {
   const { token } = useParams<{ token: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  // `password` is what the trip is requested with; `passwordInput` is the form field (submitted on click)
   const [password, setPassword] = useState(searchParams.get('password') || '');
+  const [passwordInput, setPasswordInput] = useState(searchParams.get('password') || '');
   const [showPasswordForm, setShowPasswordForm] = useState(false);
 
   const { data: sharedTripData, isLoading, error, refetch } = useQuery(
@@ -23,8 +25,9 @@ const SharedTripEditPage: React.FC = () => {
     {
       enabled: !!token,
       retry: false,
+      onSuccess: () => setShowPasswordForm(false),
       onError: (error: any) => {
-        if (error.message?.includes('Password required')) {
+        if (error.message?.includes('Password required') || error.message?.includes('Incorrect password')) {
           setShowPasswordForm(true);
         }
       }
@@ -33,8 +36,11 @@ const SharedTripEditPage: React.FC = () => {
 
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.trim()) {
+    if (!passwordInput.trim()) return;
+    if (passwordInput === password) {
       refetch();
+    } else {
+      setPassword(passwordInput);
     }
   };
 
@@ -58,7 +64,7 @@ const SharedTripEditPage: React.FC = () => {
     );
   }
 
-  if (showPasswordForm || (error && error.message?.includes('Password required'))) {
+  if (showPasswordForm || (error && ((error as any).message?.includes('Password required') || (error as any).message?.includes('Incorrect password')))) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="max-w-md w-full mx-4">
@@ -78,8 +84,8 @@ const SharedTripEditPage: React.FC = () => {
                 </label>
                 <input
                   type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
                   placeholder="Enter password"
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                   required

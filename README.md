@@ -332,6 +332,12 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - Share link fixes (update, revoke, renew, edit link)** 🔧
+- `PUT /trips/{id}/share` (new): change settings and renew the expiry by 30 days, keeping the same URL. `DELETE /trips/{id}/share` (new): revoke all links. Both owner-only. Previously the Share dialog's Update/Revoke called endpoints that didn't exist
+- `GET /trips/{id}/share` returns `expired`; the Share dialog shows the expiry date and an "expired, click Update Link to renew" notice (links older than 30 days stopped opening once expiry was enforced)
+- Edit links: `GET /shared/{token}/permissions` (new) lets the edit page load; `PUT /shared/{token}/itinerary` (new) saves through a link with "allow editing" on (password checked). AI buttons are hidden on edit links
+- Frontend shows the backend's error text (`detail`) for share actions
+
 ### **2026-11-30 - AI usage quota by tier** 🔒
 - AI features (health check 3 points, rain plan 3, gap suggestions 1) count against a daily budget per user: free 20, friend 100, admin unlimited; resets 00:00 Taiwan time
 - Over the limit: HTTP 429 "今天的 AI 額度已用完…", shown in the AI panel. Requests rejected before running (bad day, no access) aren't charged; failed runs are refunded

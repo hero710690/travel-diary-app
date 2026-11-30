@@ -562,6 +562,8 @@ interface User {
 
 ### AI Endpoints
 - `POST /api/v1/trips/:id/ai/health-check` - Check one day (body: `day`, `items[]` with id/title/time/duration/type/place_id/lat/lng); returns issues with apply-able actions, travel segments, unchecked item ids. Read-only, nothing is stored.
+- `PUT /api/v1/trips/:id/share` - Owner: update the latest link's settings (`{settings: {is_public, password, allow_editing}}`) and renew expiry (30 days); same token. `DELETE /api/v1/trips/:id/share` - Owner: revoke all links. `GET` returns `expired`.
+- `GET /api/v1/shared/:token/permissions` - Public: `{trip, permissions: {can_view, can_edit}}`. `PUT /api/v1/shared/:token/itinerary` - Public, edit-enabled links only (403 otherwise; password rules apply): `{itinerary: [...]}`.
 - `GET /api/v1/shared/:token` - Public (share token): the shared trip; 404 if missing/expired; for password-protected links `?password=` is required (401 `Password required` / `Incorrect password`).
 - `GET /api/v1/shared/:token/photos` - Public (share token, same expiry/password rules): `{photos: {place_id: {url, attribution}}}` for the places in that shared trip; 404 if the link doesn't exist or expired; `Cache-Control: public, s-maxage=21600`.
 - `POST /api/v1/trips/:id/ai/rain-plan` - Rain plan for one day (body: `day`, `items[]`); returns the forecast (within 10 days) and, per item, exposure (outdoor/partly/indoor/unknown), a note and up to 2 indoor alternatives. Read-only, nothing is stored.

@@ -254,6 +254,16 @@ const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, tripId, tripTi
           {existingShareLink && (
             <div className="space-y-4">
               <h4 className="font-medium text-gray-900 text-left">Share Links</h4>
+              {existingShareLink.expired ? (
+                <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-left text-sm text-amber-900">
+                  This link expired on {existingShareLink.expires_at?.slice(0, 10)} and no longer opens.
+                  Click "Update Link" to renew it for 30 days (the URL stays the same).
+                </div>
+              ) : existingShareLink.expires_at ? (
+                <p className="text-xs text-gray-500 text-left">
+                  Expires on {existingShareLink.expires_at.slice(0, 10)} · "Update Link" renews it for 30 days
+                </p>
+              ) : null}
               
               {/* View Link */}
               <div className="bg-gray-50 rounded-lg p-4">

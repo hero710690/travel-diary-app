@@ -2,12 +2,12 @@ import asyncio
 import re
 import secrets
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Any, List, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Depends, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from ..models.user import User
 from ..core.config import settings
 from .auth import get_current_user
@@ -111,14 +111,83 @@ async def get_share_link(trip_id: str, current_user: User = Depends(get_current_
     if not share_links:
         raise HTTPException(status_code=404, detail="No share link found")
 
-    latest = share_links[-1]
+    return _share_link_response(share_links[-1])
+
+
+def _is_expired(link: dict) -> bool:
+    try:
+        return bool(link.get('expires_at')) and datetime.fromisoformat(link['expires_at']) < datetime.utcnow()
+    except ValueError:
+        return False
+
+
+def _share_link_response(link: dict) -> dict:
     return {
-        "token": latest['token'],
-        "url": f"https://trip-diary.web.app/shared/{latest['token']}",
-        "settings": latest.get('settings', {}),
-        "created_at": latest.get('created_at'),
-        "expires_at": latest.get('expires_at'),
+        "token": link['token'],
+        "url": f"https://trip-diary.web.app/shared/{link['token']}",
+        "settings": link.get('settings', {}),
+        "created_at": link.get('created_at'),
+        "expires_at": link.get('expires_at'),
+        "expired": _is_expired(link),
     }
+
+
+def _owned_trip(trip_id: str, current_user: User):
+    """(doc ref, trip) for a trip the current user owns; 404/403 otherwise."""
+    ref = firestore_client.db.collection('trips').document(trip_id)
+    doc = ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    trip = doc.to_dict()
+    if trip.get('user_id') != str(current_user.id):
+        raise HTTPException(status_code=403, detail="Only the trip owner can manage share links")
+    return ref, trip
+
+
+class ShareSettingsUpdate(BaseModel):
+    is_public: Optional[bool] = None
+    password: Optional[str] = None          # empty / missing = no password
+    allow_editing: Optional[bool] = None
+    expires_in_days: int = Field(default=30, ge=1, le=365)
+
+
+class UpdateShareLinkRequest(BaseModel):
+    settings: ShareSettingsUpdate
+
+
+@router.put("/trips/{trip_id}/share")
+async def update_share_link(trip_id: str, req: UpdateShareLinkRequest, current_user: User = Depends(get_current_user)):
+    """Change the latest share link's settings and renew its expiry. The token (the URL people have) stays the same."""
+    ref, trip = _owned_trip(trip_id, current_user)
+    share_links = trip.get('share_links', [])
+    if not share_links:
+        raise HTTPException(status_code=404, detail="No share link found")
+
+    link = share_links[-1]
+    settings_ = dict(link.get('settings', {}))
+    new = req.settings
+    if new.is_public is not None:
+        settings_['is_public'] = new.is_public
+    if new.allow_editing is not None:
+        settings_['allow_editing'] = new.allow_editing
+    settings_['password'] = (new.password or '').strip()
+    settings_['password_protected'] = bool(settings_['password'])
+    link['settings'] = settings_
+    link['permissions'] = {**link.get('permissions', {}), 'can_edit': bool(settings_.get('allow_editing'))}
+    now = datetime.utcnow()
+    link['expires_at'] = (now + timedelta(days=new.expires_in_days)).isoformat()
+    share_links[-1] = link
+    ref.update({'share_links': share_links, 'updated_at': now.isoformat()})
+    return _share_link_response(link)
+
+
+@router.delete("/trips/{trip_id}/share")
+async def revoke_share_links(trip_id: str, current_user: User = Depends(get_current_user)):
+    """Revoke every share link of the trip; their URLs stop working immediately."""
+    ref, trip = _owned_trip(trip_id, current_user)
+    revoked = len(trip.get('share_links', []))
+    ref.update({'share_links': [], 'updated_at': datetime.utcnow().isoformat()})
+    return {"message": "Share links revoked", "revoked": revoked}
 
 
 # --- Invite link endpoints ---
@@ -398,39 +467,70 @@ async def get_shared_trip(share_token: str, password: Optional[str] = None):
     """Get a shared trip by share token (public; the link must not be expired, and needs its password if set)"""
     try:
         target_trip, target_link = _resolve_share(share_token, password)
-
-        permissions = target_link.get('permissions', target_link.get('settings', {}))
-
-        return {
-            'trip': {
-                'id': target_trip['id'],
-                'title': target_trip.get('title', 'Untitled Trip'),
-                'description': target_trip.get('description', ''),
-                'destination': target_trip.get('destination', ''),
-                'start_date': target_trip.get('start_date'),
-                'end_date': target_trip.get('end_date'),
-                'status': target_trip.get('status', 'planning'),
-                'duration': target_trip.get('duration', 1),
-                'total_budget': target_trip.get('total_budget', 0),
-                'currency': target_trip.get('currency', 'USD'),
-                'itinerary': target_trip.get('itinerary', []),
-                'dayNotes': target_trip.get('dayNotes', []),
-                'collaborators': target_trip.get('collaborators', []),
-                'user_id': target_trip.get('user_id', ''),
-                'created_at': target_trip.get('created_at', ''),
-                'updated_at': target_trip.get('updated_at', ''),
-                'share_link': {
-                    'token': share_token,
-                    'permissions': permissions
-                }
-            }
-        }
+        return {'trip': _shared_trip_payload(target_trip, target_link, share_token)}
 
     except HTTPException:
         raise
     except Exception as e:
         print(f"Get shared trip error: {e}")
         raise HTTPException(status_code=500, detail="Failed to fetch shared trip")
+
+
+def _can_edit(link: dict) -> bool:
+    return bool((link.get('settings') or {}).get('allow_editing'))
+
+
+def _shared_trip_payload(target_trip: dict, target_link: dict, share_token: str) -> dict:
+    permissions = target_link.get('permissions', target_link.get('settings', {}))
+    return {
+        'id': target_trip['id'],
+        'title': target_trip.get('title', 'Untitled Trip'),
+        'description': target_trip.get('description', ''),
+        'destination': target_trip.get('destination', ''),
+        'start_date': target_trip.get('start_date'),
+        'end_date': target_trip.get('end_date'),
+        'status': target_trip.get('status', 'planning'),
+        'duration': target_trip.get('duration', 1),
+        'total_budget': target_trip.get('total_budget', 0),
+        'currency': target_trip.get('currency', 'USD'),
+        'itinerary': target_trip.get('itinerary', []),
+        'dayNotes': target_trip.get('dayNotes', []),
+        'collaborators': target_trip.get('collaborators', []),
+        'user_id': target_trip.get('user_id', ''),
+        'created_at': target_trip.get('created_at', ''),
+        'updated_at': target_trip.get('updated_at', ''),
+        'share_link': {
+            'token': share_token,
+            'permissions': permissions
+        }
+    }
+
+
+@router.get("/shared/{share_token}/permissions")
+async def get_shared_trip_permissions(share_token: str, password: Optional[str] = None):
+    """The shared trip plus what the link allows (used by the edit-link page)."""
+    trip, link = _resolve_share(share_token, password)
+    return {
+        'trip': _shared_trip_payload(trip, link, share_token),
+        'permissions': {'can_view': True, 'can_edit': _can_edit(link)},
+    }
+
+
+class SharedItineraryUpdate(BaseModel):
+    itinerary: List[Any] = Field(..., max_length=500)
+
+
+@router.put("/shared/{share_token}/itinerary")
+async def update_shared_itinerary(share_token: str, body: SharedItineraryUpdate, password: Optional[str] = None):
+    """Save the itinerary through an edit-enabled share link (no login; the link and its password are the key)."""
+    trip, link = _resolve_share(share_token, password)
+    if not _can_edit(link):
+        raise HTTPException(status_code=403, detail="This share link is view-only")
+    firestore_client.db.collection('trips').document(trip['id']).update({
+        'itinerary': body.itinerary,
+        'updated_at': datetime.utcnow().isoformat(),
+    })
+    return {"message": "Itinerary updated successfully", "itinerary": body.itinerary}
 
 
 # --- Itinerary sheet photos ---

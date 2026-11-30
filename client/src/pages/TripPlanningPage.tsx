@@ -5,6 +5,7 @@ import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { format, addDays, differenceInDays } from 'date-fns';
 import { tripsService } from '../services/trips';
+import { sharingService } from '../services/sharing';
 import { Trip, ItineraryItem, FlightInfo, BusInfo, TrainInfo } from '../types';
 import { safeParseDate, addDaysToDate, getDaysDifferenceIgnoreTime, combineDateAndTime, parseDurationText } from '../utils/dateUtils';
 import { safeExtractCoordinates, safeExtractPlaceCoordinates } from '../utils/coordinateUtils';
@@ -795,7 +796,10 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
 
   // Update itinerary mutation
   const updateItineraryMutation = useMutation(
-    (transformedItinerary: any[]) => tripsService.updateItinerary(id!, transformedItinerary),
+    (transformedItinerary: any[]) => (isSharedMode && shareToken
+      // Edit-enabled share link: there is no trip id in the URL and the visitor may not be logged in
+      ? sharingService.updateSharedItinerary(shareToken, transformedItinerary, new URLSearchParams(window.location.search).get('password') || undefined)
+      : tripsService.updateItinerary(id!, transformedItinerary)),
     {
       onSuccess: () => {
         queryClient.invalidateQueries(['trip', id]);
@@ -803,7 +807,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
       },
       onError: (error: any) => {
         console.error('❌ Itinerary save error:', error);
-        const message = error.response?.data?.message || 'Failed to update itinerary';
+        const message = error.response?.data?.detail || error.response?.data?.message || error.message || 'Failed to update itinerary';
         toast.error(`Server error while saving itinerary: ${message}`);
       },
     }
@@ -2957,16 +2961,17 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                         })()}
                         onUpdateDayNotes={handleUpdateDayNotes}
                         // onAddFlight removed - using top-level Add Flight button instead
-                        onHealthCheck={() => runHealthCheck(day.dayNumber)}
+                        // AI features need the trip id and a login, so they're off on edit-enabled share links
+                        onHealthCheck={isSharedMode ? undefined : () => runHealthCheck(day.dayNumber)}
                         healthCheckLoading={healthCheck?.day === day.dayNumber && healthCheck.status === 'loading'}
                         healthCheckDone={healthCheck?.day === day.dayNumber && healthCheck.status === 'done'}
                         healthIssuesByItem={healthCheck?.day === day.dayNumber ? openHealthIssuesByItem : undefined}
                         travelSegments={healthCheck?.day === day.dayNumber ? healthCheck.result?.travel : undefined}
                         focusedItemId={healthCheck?.day === day.dayNumber ? healthFocus?.itemId : null}
                         onFocusIssue={handleFocusHealthIssue}
-                        onSuggestGap={openGapPanel}
+                        onSuggestGap={isSharedMode ? undefined : openGapPanel}
                         activeGapKey={gapPanel?.gap.day === day.dayNumber ? gapPanel.gap.key : null}
-                        onRainPlan={() => runRainPlan(day.dayNumber)}
+                        onRainPlan={isSharedMode ? undefined : () => runRainPlan(day.dayNumber)}
                         rainPlanLoading={rainPlan?.day === day.dayNumber && rainPlan.status === 'loading'}
                       />
                     );

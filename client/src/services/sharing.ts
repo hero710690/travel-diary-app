@@ -14,7 +14,12 @@ export interface ShareLink {
   settings: ShareSettings;
   created_at: string;
   expires_at?: string;
+  expired?: boolean;
 }
+
+// FastAPI puts the reason in `detail`
+const apiError = (error: any, fallback: string): Error =>
+  new Error(error?.response?.data?.detail || error?.response?.data?.message || fallback);
 
 export interface CreateShareLinkRequest {
   trip_id: string;
@@ -65,7 +70,7 @@ class SharingService {
       console.error('❌ Share link creation error:', error);
       console.error('Error response data:', error.response?.data);
       console.error('Error status:', error.response?.status);
-      throw new Error(error.response?.data?.message || 'Failed to create share link');
+      throw apiError(error, 'Failed to create share link');
     }
   }
 
@@ -80,19 +85,25 @@ class SharingService {
       if (error.response?.status === 404) {
         return null;
       }
-      throw new Error(error.response?.data?.message || 'Failed to get share link');
+      throw apiError(error, 'Failed to get share link');
     }
   }
 
   /**
-   * Update share settings for an existing share link
+   * Update share settings for the existing share link. Keeps the same URL and renews its expiry (30 days).
    */
   async updateShareSettings(tripId: string, settings: ShareSettings): Promise<ShareLink> {
     try {
-      const response = await apiClient.put(API_ENDPOINTS.TRIPS.SHARE(tripId), { settings });
+      const response = await apiClient.put(API_ENDPOINTS.TRIPS.SHARE(tripId), {
+        settings: {
+          is_public: settings.is_public,
+          password: settings.password || '',
+          allow_editing: settings.allow_editing,
+        },
+      });
       return response.data as ShareLink;
     } catch (error: any) {
-      throw new Error(error.response?.data?.message || 'Failed to update share settings');
+      throw apiError(error, 'Failed to update share settings');
     }
   }
 
@@ -103,7 +114,7 @@ class SharingService {
     try {
       await apiClient.delete(API_ENDPOINTS.TRIPS.SHARE(tripId));
     } catch (error: any) {
-      throw new Error(error.response?.data?.message || 'Failed to revoke share link');
+      throw apiError(error, 'Failed to revoke share link');
     }
   }
 
@@ -118,9 +129,8 @@ class SharingService {
     };
   }> {
     try {
-      const url = `/shared/${token}/permissions${password ? `?password=${encodeURIComponent(password)}` : ''}`;
-      const response = await apiClient.get(url);
-      
+      const response = await apiClient.get(`/api/v1/shared/${token}/permissions`, { params: password ? { password } : undefined });
+
       return response.data as {
         trip: any;
         permissions: {
@@ -129,7 +139,18 @@ class SharingService {
         };
       };
     } catch (error: any) {
-      throw new Error(error.response?.data?.message || 'Failed to access shared trip');
+      throw apiError(error, 'Failed to access shared trip');
+    }
+  }
+
+  /**
+   * Save the itinerary through an edit-enabled share link (no login needed)
+   */
+  async updateSharedItinerary(token: string, itinerary: any[], password?: string): Promise<void> {
+    try {
+      await apiClient.put(`/api/v1/shared/${token}/itinerary`, { itinerary }, { params: password ? { password } : undefined });
+    } catch (error: any) {
+      throw apiError(error, 'Failed to save the shared itinerary');
     }
   }
 
