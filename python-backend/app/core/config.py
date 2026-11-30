@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     GOOGLE_MAPS_API_KEY: str = ""
 
     # AI - Gemini on Vertex AI, authenticated via Application Default Credentials (no API key)
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.8-flash"
     GEMINI_LOCATION: str = "global"
 
     class Config:
