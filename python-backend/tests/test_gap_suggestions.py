@@ -33,6 +33,11 @@ NEARBY = [
     place("in_trip", "Already planned", 35.7150, 139.7900),
 ]
 
+RESTAURANTS = [
+    place("ramen", "Ramen", 35.7145, 139.7940, primary="ramen_restaurant", rating=4.3, count=800, h=hours(11, 22)),
+    place("burger", "Burger", 35.7145, 139.7940, primary="fast_food_restaurant"),             # excluded type
+]
+
 ITEMS = [
     HealthCheckItem(id="a", title="淺草寺", time="11:00", duration=120, lat=35.7148, lng=139.7967),
     HealthCheckItem(id="b", title="博物館", time="15:30", duration=90, lat=35.7188, lng=139.7765),
@@ -48,7 +53,7 @@ def request(**kw):
 @pytest.fixture
 def maps():
     async def nearby(center, radius, types, language, client):
-        return NEARBY
+        return RESTAURANTS if types == gs.FOOD_TYPES else NEARBY
 
     async def travel(a, b, client):
         return Travel(minutes=10, mode="walk", estimated=False)
@@ -110,8 +115,9 @@ async def test_suggestions_are_real_open_and_fit(maps):
     resp = await gs.run_gap_suggestions(request(), START, "Tokyo", use_ai=False)
     ids = [s.place_id for s in resp.suggestions]
     assert resp.weekday == "週二" and resp.ai_used is False
-    assert ids[0] == "cafe1"                                  # full stay ranks before the early-closing museum
-    assert set(ids) <= {"cafe1", "museum1"}
+    assert ids[0] == "cafe1"                                  # ranking is kept; the meal slot only adds a restaurant
+    assert "ramen" in ids                                     # 13:00-15:30 covers lunch
+    assert set(ids) <= {"cafe1", "museum1", "ramen"}         # 13:00-15:30 covers lunch, so a restaurant may appear
     for s in resp.suggestions:
         assert gs.parse_hhmm(s.start) >= 13 * 60 + 10           # after travelling from the previous item
         assert gs.parse_hhmm(s.start) + s.duration + 10 <= 15 * 60 + 30
@@ -128,9 +134,10 @@ async def test_wishlist_first_and_only_wishlist_filter(maps):
     assert resp.suggestions[0].place_id == "wish1" and resp.suggestions[0].from_wishlist
     assert "5 顆心" in resp.suggestions[0].reason
 
+    calls = maps.call_count
     resp = await gs.run_gap_suggestions(request(wishlist=wish, category="wishlist"), START, "Tokyo", use_ai=False)
     assert [s.place_id for s in resp.suggestions] == ["wish1"]
-    maps.assert_called_once()  # wishlist filter doesn't call Nearby Search
+    assert maps.call_count == calls  # wishlist filter doesn't call Nearby Search
 
     resp = await gs.run_gap_suggestions(request(wishlist=wish, category="cafe"), START, "Tokyo", use_ai=False)
     assert "wish1" not in [s.place_id for s in resp.suggestions]  # unknown type: not shown under a category
@@ -182,3 +189,38 @@ def test_endpoint(maps):
     finally:
         app.dependency_overrides.clear()
     assert TestClient(app).post("/api/v1/trips/t1/ai/gap-suggestions", json=body).status_code == 401
+
+
+# ---------- meals ----------
+
+def test_meal_window_detection():
+    assert gs.meal_in_gap(10 * 60, 13 * 60)[2] == "午餐"
+    assert gs.meal_in_gap(13 * 60, 15 * 60 + 30)[2] == "午餐"      # 13:00-14:00 overlaps an hour
+    assert gs.meal_in_gap(13 * 60 + 30, 17 * 60) is None            # only 30 min of lunch
+    assert gs.meal_in_gap(17 * 60, 20 * 60)[2] == "晚餐"
+
+
+@pytest.mark.asyncio
+async def test_all_includes_a_restaurant_at_meal_time_and_seats_it_sensibly(maps):
+    resp = await gs.run_gap_suggestions(request(start="10:00", end="13:30"), START, "Tokyo", use_ai=False)
+    ramen = next(s for s in resp.suggestions if s.place_id == "ramen")
+    assert ramen.start == "11:30" and "才開門" not in " ".join(ramen.warnings)  # not 10:10, and no bogus warning
+    assert "burger" not in [s.place_id for s in resp.suggestions]
+    assert maps.call_count == 2                                     # attractions + restaurants
+
+
+@pytest.mark.asyncio
+async def test_no_restaurant_search_outside_meal_time(maps):
+    resp = await gs.run_gap_suggestions(request(start="14:30", end="17:00"), START, "Tokyo", use_ai=False)
+    assert "ramen" not in [s.place_id for s in resp.suggestions] and maps.call_count == 1
+
+
+def test_diversify_drops_second_branch_and_second_restaurant_in_all():
+    def cand(pid, name, primary):
+        return gs.Candidate(place=place(pid, name, 0, 0, primary=primary))
+    ichiran1, ichiran2 = cand("i1", "一蘭 澀谷店", "ramen_restaurant"), cand("i2", "一蘭 新宿店", "ramen_restaurant")
+    sushi, park, cafe = cand("s", "壽司", "sushi_restaurant"), cand("p", "公園", "park"), cand("c", "咖啡", "cafe")
+    picks = gs.diversify([(ichiran1, "a"), (ichiran2, "b"), (sushi, "c")], [park, cafe], "all")
+    assert [c.place.place_id for c, _ in picks] == ["i1", "p", "c"]
+    picks = gs.diversify([(ichiran1, "a"), (ichiran2, "b"), (sushi, "c")], [], "food")
+    assert [c.place.place_id for c, _ in picks] == ["i1", "s"]  # restaurant filter: several restaurants, one per chain

@@ -65,6 +65,10 @@ STAY_BY_TYPE = {
     "shopping_mall": 75, "department_store": 75, "market": 60, "book_store": 45, "clothing_store": 45,
 }
 DEFAULT_STAY = 60
+# (window start, window end, label, earliest sensible seating) - restaurants are only suggested at meal times
+MEAL_WINDOWS = [(11 * 60, 14 * 60, "午餐", 11 * 60 + 30), (17 * 60 + 30, 21 * 60, "晚餐", 18 * 60)]
+MIN_MEAL_OVERLAP = 45
+MEAL_SLOTS_IN_ALL = 2    # of the MAX_ROUTED candidates, how many restaurants when "all" covers a meal
 MIN_RATING, MIN_RATING_COUNT = 4.0, 100
 
 LatLng = Tuple[float, float]
@@ -113,6 +117,18 @@ def category_allows(primary_type: Optional[str], category: str) -> bool:
     return True
 
 
+def is_restaurant(primary_type: Optional[str]) -> bool:
+    return bool(primary_type) and primary_type.endswith(FOOD_PRIMARY_SUFFIX) and primary_type not in EXCLUDED_PRIMARY
+
+
+def meal_in_gap(gap_start: int, gap_end: int) -> Optional[Tuple[int, int, str, int]]:
+    """The lunch/dinner window the gap covers (at least MIN_MEAL_OVERLAP minutes of it), if any."""
+    for window in MEAL_WINDOWS:
+        if min(gap_end, window[1]) - max(gap_start, window[0]) >= MIN_MEAL_OVERLAP:
+            return window
+    return None
+
+
 def suggested_stay(primary_type: Optional[str]) -> int:
     return STAY_BY_TYPE.get(primary_type or "", DEFAULT_STAY)
 
@@ -137,12 +153,15 @@ def prelim_score(c: Candidate, prev: Optional[LatLng], nxt: Optional[LatLng]) ->
     return score
 
 
-def fit_into_gap(c: Candidate, gap_start: int, gap_end: int, on, has_prev: bool, has_next: bool) -> bool:
+def fit_into_gap(c: Candidate, gap_start: int, gap_end: int, on, has_prev: bool, has_next: bool,
+                 meal: Optional[Tuple[int, int, str, int]] = None) -> bool:
     """Set start/duration/warnings from travel times and opening hours. False if it doesn't fit."""
     t_in = c.travel_in.minutes if c.travel_in and has_prev else 0
     t_out = c.travel_out.minutes if c.travel_out and has_next else 0
     arrive = gap_start + t_in
     leave_by = gap_end - t_out if has_next else gap_end
+    if meal and is_restaurant(c.place.primary_type) and arrive < meal[3] <= leave_by - MIN_STAY:
+        arrive = meal[3]  # don't seat people for lunch at 10:15 just because the gap starts early
     want = suggested_stay(c.place.primary_type)
 
     hours = c.place.hours
@@ -198,6 +217,35 @@ def to_suggestion(c: Candidate, reason: str) -> GapSuggestion:
 
 # ---------- Gemini ----------
 
+def _travel_text(t: Optional[Travel]) -> Optional[str]:
+    if not t:
+        return None
+    return f"{MODE_ZH.get(t.mode, t.mode)} {t.minutes} 分鐘" + ("（估計）" if t.estimated else "")
+
+
+def _chain_key(name: str) -> str:
+    """'一蘭 澀谷店' and '一蘭 新宿中央東口店' are the same chain."""
+    return (name.split() or [name])[0].lower()
+
+
+def diversify(picks: List[Tuple["Candidate", str]], fallback: List["Candidate"], category: str,
+              limit: int = MAX_SUGGESTIONS) -> List[Tuple["Candidate", str]]:
+    """No two branches of one chain; in "all", at most one restaurant. Refill from `fallback` in rank order."""
+    chosen: List[Tuple[Candidate, str]] = []
+    def ok(c: Candidate) -> bool:
+        if any(_chain_key(x.place.name) == _chain_key(c.place.name) or x is c for x, _ in chosen):
+            return False
+        return not (category == "all" and is_restaurant(c.place.primary_type)
+                    and any(is_restaurant(x.place.primary_type) for x, _ in chosen))
+    for c, reason in picks:
+        if len(chosen) < limit and ok(c):
+            chosen.append((c, reason))
+    for c in fallback:
+        if len(chosen) < limit and ok(c):
+            chosen.append((c, rule_reason(c)))
+    return chosen
+
+
 class _AiPick(BaseModel):
     place_id: str
     reason: str
@@ -214,24 +262,26 @@ def _system_instruction(language: str) -> str:
         f"請挑出最適合這趟行程的最多 {MAX_SUGGESTIONS} 個，依推薦程度排序，每個寫一句推薦理由（40 字內）。\n"
         "挑選原則：願望清單上的地點優先；跟這天已經安排的類型做出變化（例如一整天都是寺廟，可以推咖啡廳或購物）；"
         "交通時間短、停留時間足夠的優先；有警告（快關門、只能待很短）的往後排。\n"
+        "如果空檔涵蓋用餐時段（gap.covers_meal），而這天的行程看起來還沒安排那一餐，推薦一間餐廳（最多一間）並在理由中提到；"
+        "已經有安排用餐就不要推餐廳。同一家連鎖店只推一間。\n"
         "理由只能根據提供的資料，不要編造地點特色、價格或營業資訊。place_id 必須來自候選清單。\n"
         f"所有文字使用 {language}。"
     )
 
 
 async def pick_with_gemini(cands: List[Candidate], req: GapSuggestionRequest, destination: str, on,
-                           timeline: List[dict]) -> Optional[List[Tuple[Candidate, str]]]:
+                           timeline: List[dict], meal: Optional[str] = None) -> Optional[List[Tuple[Candidate, str]]]:
     payload = {
         "destination": destination,
         "date": on.isoformat() if on else None,
         "weekday": WEEKDAYS_ZH[on.weekday()] if on else None,
-        "gap": {"start": req.start, "end": req.end},
+        "gap": {"start": req.start, "end": req.end, "covers_meal": meal},
         "day_items": timeline,
         "candidates": [{
             "place_id": c.place.place_id, "name": c.place.name, "type": c.place.type_label,
             "rating": c.place.rating, "rating_count": c.place.rating_count,
-            "travel_in_minutes": c.travel_in.minutes if c.travel_in else None,
-            "travel_out_minutes": c.travel_out.minutes if c.travel_out else None,
+            "travel_in": _travel_text(c.travel_in),
+            "travel_out": _travel_text(c.travel_out),
             "start": fmt(c.start), "stay_minutes": c.duration, "hours_today": c.hours_today,
             "warnings": c.warnings, "wishlist_hearts": c.interest if c.from_wishlist else None,
         } for c in cands],
@@ -295,20 +345,26 @@ async def run_gap_suggestions(req: GapSuggestionRequest, start_date: str, destin
                                 hours=hours or PlaceHours(None, None))
             cands[w.place_id] = Candidate(place=place, from_wishlist=True, interest=w.interest)
 
+        meal = meal_in_gap(gap_start, gap_end)
         if req.category != "wishlist":
-            nearby = await maps_service.search_nearby(center, radius, CATEGORY_TYPES[req.category],
-                                                      req.language, client)
-            for p in nearby:
-                if p.place_id in in_trip:
-                    continue
-                if p.place_id in cands:  # wishlist place also found nearby: keep the richer Google data
-                    cands[p.place_id].place = p
-                    continue
-                if not category_allows(p.primary_type, req.category):
-                    continue
-                if (p.rating or 0) < MIN_RATING or p.rating_count < MIN_RATING_COUNT:
-                    continue
-                cands[p.place_id] = Candidate(place=p)
+            # "all" also looks for restaurants when the gap covers lunch or dinner
+            searches = [(req.category, CATEGORY_TYPES[req.category])]
+            if req.category == "all" and meal:
+                searches.append(("food", FOOD_TYPES))
+            found = await asyncio.gather(*(maps_service.search_nearby(center, radius, types, req.language, client)
+                                           for _, types in searches))
+            for (category, _), nearby in zip(searches, found):
+                for p in nearby:
+                    if p.place_id in in_trip:
+                        continue
+                    if p.place_id in cands:  # wishlist place also found nearby: keep the richer Google data
+                        cands[p.place_id].place = p
+                        continue
+                    if not category_allows(p.primary_type, category):
+                        continue
+                    if (p.rating or 0) < MIN_RATING or p.rating_count < MIN_RATING_COUNT:
+                        continue
+                    cands[p.place_id] = Candidate(place=p)
 
         if req.category not in ("all", "wishlist"):
             # A wishlist place only counts for a specific category when Nearby Search returned it for that category
@@ -325,7 +381,12 @@ async def run_gap_suggestions(req: GapSuggestionRequest, start_date: str, destin
                 continue
             c.score = prelim_score(c, prev, nxt)
             pool.append(c)
-        pool = sorted(pool, key=lambda c: -c.score)[:MAX_ROUTED]
+        pool.sort(key=lambda c: -c.score)
+        if req.category == "all" and meal:
+            food = [c for c in pool if is_restaurant(c.place.primary_type)][:MEAL_SLOTS_IN_ALL]
+            pool = food + [c for c in pool if c not in food][:MAX_ROUTED - len(food)]
+        else:
+            pool = pool[:MAX_ROUTED]
 
         legs = []
         for c in pool:
@@ -336,7 +397,7 @@ async def run_gap_suggestions(req: GapSuggestionRequest, start_date: str, destin
         for idx, c in enumerate(pool):
             c.travel_in, c.travel_out = results[2 * idx], results[2 * idx + 1]
 
-    fitted = [c for c in pool if fit_into_gap(c, gap_start, gap_end, on, bool(prev), bool(nxt))]
+    fitted = [c for c in pool if fit_into_gap(c, gap_start, gap_end, on, bool(prev), bool(nxt), meal)]
     fitted.sort(key=lambda c: (c.duration < suggested_stay(c.place.primary_type), -c.score))  # full stays first
     if not fitted:
         msg = ("願望清單裡沒有這天排得進這個空檔的地點。" if req.category == "wishlist"
@@ -348,8 +409,16 @@ async def run_gap_suggestions(req: GapSuggestionRequest, start_date: str, destin
         timeline = [{"title": i.title, "type": i.type, "time": i.time, "duration": i.duration}
                     for i in sorted(req.items, key=lambda i: i.time)
                     if i.type not in SKIP_TYPES and i.type not in TRANSPORT_TYPES]
-        picks = await pick_with_gemini(fitted, req, destination, on, timeline)
+        picks = await pick_with_gemini(fitted, req, destination, on, timeline, meal[2] if meal else None)
     ai_used = picks is not None
-    if not picks:
-        picks = [(c, rule_reason(c)) for c in fitted[:MAX_SUGGESTIONS]]
+    if picks:
+        # Refill only what the diversity rules removed, back to the number Gemini picked
+        picks = diversify(picks, fitted, req.category, limit=len(picks))
+    else:
+        picks = diversify([], fitted, req.category)
+        restaurant = next((c for c in fitted if is_restaurant(c.place.primary_type)), None)
+        if (req.category == "all" and meal and restaurant and picks
+                and not any(is_restaurant(c.place.primary_type) for c, _ in picks)):
+            # Without AI, make sure a meal slot gets one restaurant (it replaces the lowest-ranked pick)
+            picks = picks[:MAX_SUGGESTIONS - 1] + [(restaurant, rule_reason(restaurant))]
     return GapSuggestionResponse(**base, suggestions=[to_suggestion(c, r) for c, r in picks], ai_used=ai_used)

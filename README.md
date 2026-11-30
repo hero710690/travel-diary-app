@@ -336,6 +336,7 @@ The Lambda handler supports the following endpoints:
 Fill a free slot in the day with a real place that fits.
 - **Entry point**: a dashed "這段可以做什麼？" prompt appears between items with ≥ 60 free minutes (when the item before or after has a location)
 - **Candidates**: Google Places Nearby Search around the items before/after the slot (popular, rating ≥ 4.0 with ≥ 100 reviews) plus the planning page's Selected Places (wishlist); filters 全部 / 願望清單 / 景點 / 購物 / 咖啡廳 / 餐廳
+- **Meals**: when the slot covers lunch (11:00–14:00) or dinner (17:30–21:00), 全部 also searches restaurants and includes at most one, seated at a sensible time (lunch from 11:30, dinner from 18:00); Gemini skips it if the day already has that meal. One branch per chain (no two 一蘭)
 - **Fits the slot**: real travel time in and out (Routes API) and that day's opening hours; suggested start and stay are computed, with warnings such as "17:30 關門，只能待 45 分鐘"
 - **Gemini** picks up to 3 for this trip (wishlist first, variety vs. the rest of the day) and writes the reason; if Gemini fails, the top-ranked ones are shown with rule-based reasons
 - **Add**: puts the place into the slot as an activity with "AI 推薦：<reason>" in its notes; undo from the toast; "Save Itinerary" still required
