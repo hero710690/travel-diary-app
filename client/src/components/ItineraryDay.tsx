@@ -128,9 +128,32 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
   });
 
   const gapsByNextItem: Record<string, ItineraryGap> = {};
+  let endOfDayGap: ItineraryGap | null = null;
   if (onSuggestGap) {
-    findGaps(items, day.dayNumber).forEach((gap) => { gapsByNextItem[gap.beforeItemId] = gap; });
+    findGaps(items, day.dayNumber).forEach((gap) => {
+      if (gap.endOfDay) endOfDayGap = gap;
+      else if (gap.beforeItemId) gapsByNextItem[gap.beforeItemId] = gap;
+    });
   }
+
+  const renderGapPrompt = (gap: ItineraryGap) => (
+    <button
+      onClick={() => onSuggestGap?.(gap)}
+      className={`w-full mb-2 flex items-center justify-between gap-2 rounded-lg border-2 border-dashed px-3 py-2 text-left text-sm ${
+        activeGapKey === gap.key
+          ? 'border-blue-400 bg-blue-50 text-blue-800'
+          : 'border-blue-200 text-blue-700 hover:bg-blue-50 hover:border-blue-300'
+      }`}
+    >
+      <span className="flex items-center font-medium">
+        <SparklesIcon className="h-4 w-4 mr-1.5 flex-shrink-0" />
+        {gap.endOfDay ? '晚上還可以去哪？' : '這段可以做什麼？'}
+      </span>
+      <span className="text-xs text-blue-600 whitespace-nowrap">
+        {gap.start}–{gap.end} · {formatGapLength(gap.minutes)}
+      </span>
+    </button>
+  );
 
   // Flight handling functions removed - using top-level Add Flight button instead
   // const handleAddFlight = (flightInfo: FlightInfo) => { ... }
@@ -494,24 +517,7 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
 
             return (
               <div key={item.id}>
-                {gapBefore && (
-                  <button
-                    onClick={() => onSuggestGap?.(gapBefore)}
-                    className={`w-full mb-2 flex items-center justify-between gap-2 rounded-lg border-2 border-dashed px-3 py-2 text-left text-sm ${
-                      activeGapKey === gapBefore.key
-                        ? 'border-blue-400 bg-blue-50 text-blue-800'
-                        : 'border-blue-200 text-blue-700 hover:bg-blue-50 hover:border-blue-300'
-                    }`}
-                  >
-                    <span className="flex items-center font-medium">
-                      <SparklesIcon className="h-4 w-4 mr-1.5 flex-shrink-0" />
-                      這段可以做什麼？
-                    </span>
-                    <span className="text-xs text-blue-600 whitespace-nowrap">
-                      {gapBefore.start}–{gapBefore.end} · {formatGapLength(gapBefore.minutes)}
-                    </span>
-                  </button>
-                )}
+                {gapBefore && renderGapPrompt(gapBefore)}
                 {travel && (
                   <div className="flex items-center pl-6 -mt-1 mb-2 text-xs">
                     <span className={`w-0.5 h-5 mr-2 ${travelTooTight ? 'bg-red-300' : 'bg-gray-200'}`}></span>
@@ -605,6 +611,7 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
             );
           })
         )}
+        {sortedItems.length > 0 && endOfDayGap && <div className="mt-2">{renderGapPrompt(endOfDayGap)}</div>}
       </div>
 
       {isOver && (

@@ -16,15 +16,18 @@ export const GAP_CATEGORIES: { key: GapCategory; label: string }[] = [
 
 /** Free slots shorter than this get no "這段可以做什麼？" prompt. */
 export const MIN_GAP_MINUTES = 60;
+/** The free time after the last item runs until this time ("HH:MM"). */
+export const DAY_END = '21:00';
 
 export interface ItineraryGap {
   key: string;           // `${day}-${afterId}-${beforeId}`
   day: number;
   afterItemId: string;
-  beforeItemId: string;
+  beforeItemId: string | null;  // null after the last item when there is no hotel to head back to
   start: string;         // "HH:MM"
   end: string;
   minutes: number;
+  endOfDay?: boolean;    // the slot after the day's last item (ends at DAY_END, or back at the hotel)
 }
 
 export interface GapTravel {
@@ -77,7 +80,10 @@ const hasCoords = (item: ItineraryItem): boolean => {
   return !!c && typeof c.lat === 'number' && typeof c.lng === 'number';
 };
 
-/** Free slots of at least MIN_GAP_MINUTES between consecutive items of a day, next to at least one located item. */
+/**
+ * Free slots of at least MIN_GAP_MINUTES between consecutive items of a day, next to at least one located item,
+ * plus the rest of the evening after the last item (until DAY_END, ending at that night's hotel if it has a location).
+ */
 export const findGaps = (items: ItineraryItem[], day: number): ItineraryGap[] => {
   const timeline = items
     .filter((item) => item.day === day && item.type !== 'accommodation')
@@ -105,6 +111,26 @@ export const findGaps = (items: ItineraryItem[], day: number): ItineraryGap[] =>
       latestItem = item;
     }
   });
+
+  const dayEnd = Number(DAY_END.slice(0, 2)) * 60 + Number(DAY_END.slice(3));
+  // That night's hotel: the latest accommodation item of the day (a check-in comes after a same-day check-out)
+  const hotel = items
+    .filter((item) => item.day === day && (item.type === 'accommodation' || !!item.hotelInfo) && hasCoords(item))
+    .sort((a, b) => (a.time || '').localeCompare(b.time || ''))
+    .pop();
+  const last = latestItem as ItineraryItem | null;
+  if (last && dayEnd - latestEnd >= MIN_GAP_MINUTES && (hasCoords(last) || hotel)) {
+    gaps.push({
+      key: `${day}-${last.id}-end`,
+      day,
+      afterItemId: last.id,
+      beforeItemId: hotel ? hotel.id : null,
+      start: toHHMM(latestEnd),
+      end: DAY_END,
+      minutes: dayEnd - latestEnd,
+      endOfDay: true,
+    });
+  }
   return gaps;
 };
 

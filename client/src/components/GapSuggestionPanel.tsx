@@ -81,7 +81,7 @@ const GapSuggestionPanel: React.FC<GapSuggestionPanelProps> = ({
         <div className="text-left">
           <h3 className="text-md font-medium text-gray-900 flex items-center">
             <SparklesIcon className="h-5 w-5 mr-2 text-blue-600 flex-shrink-0" />
-            這段可以做什麼？ · Day {gap.day}
+            {gap.endOfDay ? '晚上還可以去哪？' : '這段可以做什麼？'} · Day {gap.day}
           </h3>
           <p className="text-xs text-gray-500 mt-1">
             {gap.start}–{gap.end}（{formatGapLength(gap.minutes)}）
@@ -89,7 +89,7 @@ const GapSuggestionPanel: React.FC<GapSuggestionPanelProps> = ({
           </p>
           {(afterTitle || beforeTitle) && (
             <p className="text-xs text-gray-500 mt-0.5">
-              {afterTitle || '…'} → {beforeTitle || '…'}
+              {afterTitle || '…'} → {beforeTitle ? `${beforeTitle}${gap.endOfDay ? '（回飯店）' : ''}` : gap.endOfDay ? '今天結束' : '…'}
             </p>
           )}
         </div>

@@ -12,7 +12,7 @@ const item = (id: string, time: string, duration = 60, extra: Partial<ItineraryI
 describe('findGaps', () => {
   it('finds free slots of at least an hour between items, in time order', () => {
     const items = [item('c', '15:30'), item('a', '09:00', 120), item('b', '11:30', 90), item('x', '10:00', 60, { day: 3 })];
-    expect(findGaps(items, 2)).toEqual([
+    expect(findGaps(items, 2).filter(g => !g.endOfDay)).toEqual([
       { key: '2-b-c', day: 2, afterItemId: 'b', beforeItemId: 'c', start: '13:00', end: '15:30', minutes: 150 },
     ]); // 11:00-11:30 is too short; day 3 ignored
   });
@@ -30,14 +30,37 @@ describe('findGaps', () => {
       item('r', '15:00'),
     ];
     // p->q: neither located. q->bus: bus departs 11:00, gap 11:00-11:00 = 0. bus->r: 13:00-15:00, r located
-    expect(findGaps(items, 2).map(g => [g.afterItemId, g.beforeItemId, g.start, g.end])).toEqual([['bus', 'r', '13:00', '15:00']]);
+    expect(findGaps(items, 2).filter(g => !g.endOfDay).map(g => [g.afterItemId, g.beforeItemId, g.start, g.end]))
+      .toEqual([['bus', 'r', '13:00', '15:00']]);
   });
 
   it('an item that runs long covers the following short ones', () => {
     const items = [item('long', '09:00', 300), item('inside', '10:00', 30), item('next', '14:30')];
-    expect(findGaps(items, 2)).toEqual([]); // "inside" ends 10:30 but "long" runs to 14:00: only 30 min free
+    expect(findGaps(items, 2).filter(g => !g.endOfDay)).toEqual([]); // "inside" ends 10:30 but "long" runs to 14:00
     const later = [item('long', '09:00', 300), item('inside', '10:00', 30), item('next', '15:30')];
     expect(findGaps(later, 2)[0]).toMatchObject({ afterItemId: 'long', start: '14:00', end: '15:30' });
+  });
+});
+
+describe('evening slot after the last item', () => {
+  it('runs until 21:00 when the day ends early', () => {
+    expect(findGaps([item('a', '10:00'), item('b', '16:00', 90)], 2).find(g => g.endOfDay)).toEqual({
+      key: '2-b-end', day: 2, afterItemId: 'b', beforeItemId: null, start: '17:30', end: '21:00', minutes: 210, endOfDay: true,
+    });
+  });
+
+  it('ends at that night\'s hotel when it has a location', () => {
+    const items = [
+      item('old-hotel', '11:00', 1440, { type: 'accommodation' }),
+      item('a', '10:00'),
+      item('new-hotel', '15:00', 1440, { type: 'accommodation' }),
+    ];
+    expect(findGaps(items, 2).find(g => g.endOfDay)).toMatchObject({ afterItemId: 'a', beforeItemId: 'new-hotel', start: '11:00' });
+  });
+
+  it('is skipped when the last item ends after 20:00 or nothing has a location', () => {
+    expect(findGaps([item('a', '19:30', 60)], 2).find(g => g.endOfDay)).toBeUndefined();
+    expect(findGaps([item('a', '10:00', 60, { location: undefined })], 2)).toEqual([]);
   });
 });
 

@@ -1406,8 +1406,11 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   const rerunGapSuggestions = (category?: GapCategory) => {
     if (!gapPanel) return;
     const old = gapPanel.gap;
-    const current = findGaps(itinerary, old.day).find(g => g.key === old.key)
-      || findGaps(itinerary, old.day).find(g => g.afterItemId === old.afterItemId || g.beforeItemId === old.beforeItemId);
+    const gaps = findGaps(itinerary, old.day);
+    const current = gaps.find(g => g.key === old.key)
+      || (old.endOfDay
+        ? gaps.find(g => g.endOfDay)
+        : gaps.find(g => !g.endOfDay && (g.afterItemId === old.afterItemId || g.beforeItemId === old.beforeItemId)));
     setGapFocusPlaceId(null);
     if (!current) {
       setGapPanel({ ...gapPanel, category: category || gapPanel.category, status: 'error', error: '這段空檔已經排滿了，沒有足夠的時間再加行程。' });
@@ -1453,14 +1456,19 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
         : null;
     };
     const before = coordsOf(gapPanel.gap.afterItemId);
-    const after = coordsOf(gapPanel.gap.beforeItemId);
+    const after = gapPanel.gap.beforeItemId ? coordsOf(gapPanel.gap.beforeItemId) : null;
     const suggestions = gapPanel.result.suggestions;
     const focused = suggestions.find(s => s.place_id === gapFocusPlaceId) || suggestions[0];
     const focusedPos = { lat: focused.lat, lng: focused.lng };
 
     const stops: HealthOverlay['stops'] = [];
     if (before) stops.push({ id: before.item.id, position: before.position, label: '前', title: `前一站：${before.item.title}` });
-    if (after) stops.push({ id: after.item.id, position: after.position, label: '後', title: `下一站：${after.item.title}` });
+    if (after) stops.push({
+      id: after.item.id,
+      position: after.position,
+      label: gapPanel.gap.endOfDay ? '宿' : '後',
+      title: `${gapPanel.gap.endOfDay ? '回飯店' : '下一站'}：${after.item.title}`,
+    });
     suggestions.forEach((s, index) => stops.push({
       id: s.place_id,
       position: { lat: s.lat, lng: s.lng },

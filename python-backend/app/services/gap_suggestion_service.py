@@ -63,6 +63,7 @@ STAY_BY_TYPE = {
     "cafe": 45, "coffee_shop": 45, "bakery": 30, "tea_house": 45, "dessert_shop": 40, "ice_cream_shop": 30,
     "museum": 90, "art_gallery": 75, "zoo": 120, "aquarium": 90, "amusement_park": 150, "park": 60,
     "shopping_mall": 75, "department_store": 75, "market": 60, "book_store": 45, "clothing_store": 45,
+    "sculpture": 20, "monument": 20, "plaza": 20, "observation_deck": 60,
 }
 DEFAULT_STAY = 60
 # (window start, window end, label, earliest sensible seating) - restaurants are only suggested at meal times
