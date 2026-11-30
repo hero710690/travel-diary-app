@@ -39,7 +39,7 @@
 
 ### 🆕 **NEW COMPONENTS** - AI Trip Health Check (2026-11-30)
 - **TripHealthCheckPanel.tsx** - Health check results panel (issues, apply/ignore, handled list), shown in the Map View card
-- **healthCheck.ts** - Health check API call, `applyHealthAction`, `daySignature`, severity styles
+- **healthCheck.ts** - Health check API call, `applyHealthAction`, `daySignature`, `itemTimeWindow` (timezone-safe transport window), severity styles
 - **ItineraryDay.tsx** (updated) - "行程健檢" button, travel time between items, issue badges, focus ring (all optional props)
 - **GoogleMap.tsx** (updated) - optional `healthOverlay` prop: numbered stops, route lines, severity rings; regular markers unchanged
 - **TripPlanningPage.tsx** (updated) - health check state, apply with undo, map overlay

@@ -218,7 +218,7 @@ def check_pair(timeline: List[Slot], i: int, travel: Optional[Travel]) -> Option
             new_duration = b.start - need - a.start
             actions = ([HealthCheckAction(label=f"{a.item.title} 停留改為 {new_duration} 分鐘", kind="set_duration",
                                           payload={"item_id": a.item.id, "duration": new_duration}, primary=True)]
-                       if new_duration >= 15 else [])
+                       if new_duration >= 15 and not a.is_transport else [])
         return _issue("overlap", "error", [b.item.id, a.item.id], "時間重疊", f"{a.item.title} 和 {b.item.title} 時間重疊",
                       f"{a.item.title} 排到 {fmt(a.end)}，但 {b.item.title} {fmt(b.start)} 就開始了。", ["行程時間"], actions)
 

@@ -219,3 +219,16 @@ def test_endpoint_rejects_unknown_trip_and_day_outside_trip(client):
 def test_endpoint_requires_auth():
     from app.main import app
     assert TestClient(app).post("/api/v1/trips/t1/ai/health-check", json={"day": 1, "items": []}).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_activity_overlapping_a_bus_window_is_flagged_without_moving_transport(mocked_maps):
+    # Client sends transport as its departure..arrival window: bus 09:00-11:45, lunch planned at 11:00
+    items = [
+        HealthCheckItem(id="bus", title="Flixbus N1", time="09:00", duration=165, type="bus"),
+        HealthCheckItem(id="lunch", title="Lunch", time="11:00", duration=60, lat=47.5, lng=19.05),
+        HealthCheckItem(id="f", title="OS 1", time="10:00", duration=60, type="flight"),
+    ]
+    resp = await hc.run_health_check(HealthCheckRequest(day=1, items=items), START, 3, "X", use_ai=False)
+    overlaps = [i for i in resp.issues if i.type == "overlap"]
+    assert overlaps and all(a.payload.get("item_id") not in ("bus", "f") for i in overlaps for a in i.actions)

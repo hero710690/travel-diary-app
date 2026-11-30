@@ -46,14 +46,68 @@ export interface HealthCheckResult {
 // The check makes several Google API calls plus one Gemini call; allow more than the default 10s.
 const HEALTH_CHECK_TIMEOUT_MS = 60000;
 
+const toMinutes = (time?: string): number | null => {
+  const match = /^(\d{1,2}):(\d{2})/.exec(time || '');
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+};
+
+const toHHMM = (minutes: number): string => {
+  const clamped = Math.max(0, Math.min(minutes, 23 * 60 + 59));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+};
+
+/** Parse a travel duration such as "2h 30m", "13h", "45m", "1h05" or "2:30" into minutes. */
+export const parseDurationText = (text?: string): number | null => {
+  const value = (text || '').trim().toLowerCase();
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(value);
+  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
+  const hours = /(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours|小時)/.exec(value);
+  const minutes = /(\d+)\s*(?:m|min|mins|minute|minutes|分)(?![a-z])/.exec(value)
+    || (hours ? /h\s*(\d{1,2})$/.exec(value) : null);
+  if (!hours && !minutes) return null;
+  return Math.round((hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0));
+};
+
+/**
+ * Time window an item occupies on its day, in minutes from midnight.
+ *
+ * Flight/bus/train items store the ARRIVAL time (local time at the destination) in `time`, and their departure
+ * time is in the departure city's timezone. So the window ends at arrival and starts at arrival minus the elapsed
+ * travel duration, which does not depend on timezones. Departures on an earlier day start the window at 00:00.
+ */
+export const itemTimeWindow = (item: ItineraryItem): { start: number; end: number } | null => {
+  const info = item.flightInfo || item.busInfo || item.trainInfo;
+  if (info && ['flight', 'bus', 'train'].includes(item.type)) {
+    const arrival = toMinutes(item.type === 'flight' && info.arrival?.time ? info.arrival.time : item.time);
+    if (arrival === null) return null;
+    let elapsed = parseDurationText(info.duration);
+    if (elapsed === null) {
+      const departure = toMinutes(info.departure?.time);
+      if (info.departure?.date && info.arrival?.date && info.departure.date < info.arrival.date) {
+        elapsed = arrival; // left on a previous day
+      } else if (departure !== null && departure <= arrival) {
+        elapsed = arrival - departure; // same day; may be off by the timezone difference
+      } else {
+        elapsed = 0;
+      }
+    }
+    return { start: Math.max(0, arrival - elapsed), end: arrival };
+  }
+  const start = toMinutes(item.time);
+  if (start === null) return null;
+  const duration = typeof item.duration === 'number' ? Math.min(Math.max(item.duration, 0), 1440) : 60;
+  return { start, end: start + duration };
+};
+
 const toRequestItem = (item: ItineraryItem) => {
   const coords = item.location?.coordinates || item.place?.coordinates;
   const hasCoords = coords && typeof coords.lat === 'number' && typeof coords.lng === 'number';
+  const window = itemTimeWindow(item);
   return {
     id: item.id,
     title: item.title || item.place?.name || 'Activity',
-    time: item.time || '',
-    duration: typeof item.duration === 'number' ? Math.min(Math.max(item.duration, 0), 1440) : 60,
+    time: window ? toHHMM(window.start) : item.time || '',
+    duration: window ? Math.min(window.end - window.start, 1440) : 60,
     type: item.type || 'activity',
     place_id: item.place?.place_id || item.place?.placeId || null,
     lat: hasCoords ? coords!.lat : null,
@@ -70,16 +124,6 @@ export const healthCheckService = {
     );
     return response.data;
   },
-};
-
-const toMinutes = (time: string): number | null => {
-  const match = /^(\d{1,2}):(\d{2})/.exec(time || '');
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-};
-
-const toHHMM = (minutes: number): string => {
-  const clamped = Math.max(0, Math.min(minutes, 23 * 60 + 59));
-  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 };
 
 const isHHMM = (value: unknown): value is string => typeof value === 'string' && /^\d{2}:\d{2}$/.test(value);

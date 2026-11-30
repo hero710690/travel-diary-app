@@ -1,7 +1,7 @@
 // The pure helpers under test don't need the HTTP client (axios ESM isn't transformed by CRA's Jest)
 jest.mock('./api', () => ({ __esModule: true, default: {} }));
 
-import { applyHealthAction, daySignature, HealthCheckAction } from './healthCheck';
+import { applyHealthAction, daySignature, HealthCheckAction, itemTimeWindow, parseDurationText } from './healthCheck';
 import { ItineraryItem } from '../types';
 
 const item = (id: string, time: string, day = 2, duration = 60): ItineraryItem => ({
@@ -52,5 +52,41 @@ describe('daySignature', () => {
     expect(daySignature([...items].reverse(), 2)).toBe(base);
     expect(daySignature(applyHealthAction(items, action('shift_time', { item_id: 'x', time: '11:00' })), 2)).toBe(base);
     expect(daySignature(applyHealthAction(items, action('shift_time', { item_id: 'b', time: '10:00' })), 2)).not.toBe(base);
+  });
+});
+
+describe('transport time windows', () => {
+  const leg = (date: string, time: string) => ({ airport: 'X', airportCode: 'X', city: 'X', station: 'X', date, time });
+  const flight = (info: Record<string, any>): ItineraryItem => ({
+    id: 'f', day: 1, time: info.arrival.time, duration: 13800, title: 'BR 87', type: 'flight',
+    flightInfo: { airline: 'BR', flightNumber: '87', ...info } as any,
+  });
+
+  it('parses free-text durations', () => {
+    expect(parseDurationText('2h 30m')).toBe(150);
+    expect(parseDurationText('13h')).toBe(780);
+    expect(parseDurationText('45 min')).toBe(45);
+    expect(parseDurationText('1h05')).toBe(65);
+    expect(parseDurationText('2:30')).toBe(150);
+    expect(parseDurationText('')).toBeNull();
+  });
+
+  it('ends at local arrival and starts arrival minus elapsed duration, regardless of timezones', () => {
+    // TPE 23:40 -> VIE 07:10 next day (local times, 7h difference); stored duration 13800 is the old parse bug
+    const overnight = flight({ departure: leg('2027-05-01', '23:40'), arrival: leg('2027-05-02', '07:10'), duration: '13h 30m' });
+    expect(itemTimeWindow(overnight)).toEqual({ start: 0, end: 430 });
+    // Bus Vienna 09:00 -> Budapest 11:45, same timezone, no duration text
+    const bus: ItineraryItem = {
+      id: 'b', day: 2, time: '11:45', duration: 1440, title: 'Flixbus', type: 'bus',
+      busInfo: { company: 'Flixbus', busNumber: 'N1', departure: leg('2027-05-03', '09:00'), arrival: leg('2027-05-03', '11:45') } as any,
+    };
+    expect(itemTimeWindow(bus)).toEqual({ start: 540, end: 705 });
+    // Lisbon 10:00 -> Madrid 13:15 local (+1h): 2h15m flight
+    const lisMad = flight({ departure: leg('2027-05-04', '10:00'), arrival: leg('2027-05-04', '13:15'), duration: '2h 15m' });
+    expect(itemTimeWindow(lisMad)).toEqual({ start: 660, end: 795 });
+  });
+
+  it('regular items use time + duration', () => {
+    expect(itemTimeWindow(item('a', '10:00', 1, 90))).toEqual({ start: 600, end: 690 });
   });
 });
