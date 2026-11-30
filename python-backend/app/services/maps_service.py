@@ -29,6 +29,8 @@ LatLng = Tuple[float, float]
 class PlaceHours:
     business_status: Optional[str]          # OPERATIONAL / CLOSED_TEMPORARILY / CLOSED_PERMANENTLY
     periods: Optional[List[Dict[str, Any]]]  # regularOpeningHours.periods; None = no hours data
+    primary_type: Optional[str] = None       # e.g. park, museum (same Places SKU as the hours)
+    types: Optional[List[str]] = None
 
 
 @dataclass
@@ -100,7 +102,8 @@ async def get_place_hours(place_id: str, client: httpx.AsyncClient) -> Optional[
     try:
         resp = await client.get(
             PLACES_URL.format(place_id=place_id),
-            headers={**await _auth.headers(), "X-Goog-FieldMask": "businessStatus,regularOpeningHours.periods"},
+            headers={**await _auth.headers(),
+                     "X-Goog-FieldMask": "businessStatus,regularOpeningHours.periods,primaryType,types"},
         )
     except httpx.HTTPError:
         return None
@@ -113,7 +116,55 @@ async def get_place_hours(place_id: str, client: httpx.AsyncClient) -> Optional[
     result = PlaceHours(
         business_status=data.get("businessStatus"),
         periods=(data.get("regularOpeningHours") or {}).get("periods"),
+        primary_type=data.get("primaryType"),
+        types=data.get("types"),
     )
+    _cache_set(key, result)
+    return result
+
+
+WEATHER_URL = "https://weather.googleapis.com/v1/forecast/days:lookup"
+
+
+@dataclass
+class DayWeather:
+    condition: Optional[str]     # e.g. CLOUDY_WITH_BRIEF_RAIN
+    description: Optional[str]   # localized, e.g. 多雲短暫有雨
+    precip_type: Optional[str]   # RAIN / SNOW / NONE ...
+    precip_percent: Optional[int]
+    max_temp: Optional[float]
+    min_temp: Optional[float]
+
+
+async def get_daily_forecast(point: LatLng, on, language: str, client: httpx.AsyncClient) -> Optional[DayWeather]:
+    """Google Weather daily forecast for a date (available up to 10 days ahead). None if not covered or failed."""
+    # today's date in the key: the forecast is refreshed at least once a day
+    key = ("weather", round(point[0], 2), round(point[1], 2), on.isoformat(), language, time.strftime("%Y-%m-%d"))
+    found, cached = _cache_get(key)
+    if found:
+        return cached
+    try:
+        resp = await client.get(WEATHER_URL, params={
+            "location.latitude": point[0], "location.longitude": point[1], "days": 10, "pageSize": 10,
+            "languageCode": language,
+        }, headers=await _auth.headers())
+    except httpx.HTTPError:
+        return None
+    if resp.status_code != 200:
+        return None
+    result = None
+    for d in resp.json().get("forecastDays", []):
+        dd = d.get("displayDate") or {}
+        if (dd.get("year"), dd.get("month"), dd.get("day")) != (on.year, on.month, on.day):
+            continue
+        part = d.get("daytimeForecast") or d.get("fullDayForecast") or {}
+        cond, precip = part.get("weatherCondition") or {}, (part.get("precipitation") or {}).get("probability") or {}
+        result = DayWeather(
+            condition=cond.get("type"), description=(cond.get("description") or {}).get("text"),
+            precip_type=precip.get("type"), precip_percent=precip.get("percent"),
+            max_temp=(d.get("maxTemperature") or {}).get("degrees"), min_temp=(d.get("minTemperature") or {}).get("degrees"),
+        )
+        break
     _cache_set(key, result)
     return result
 

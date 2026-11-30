@@ -12,6 +12,7 @@ import BusForm from './BusForm'; // Added for bus support
 import TrainForm from './TrainForm'; // Added for train support
 import toast from 'react-hot-toast';
 import {
+  CloudIcon,
   PlusIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -54,6 +55,9 @@ interface ItineraryDayProps {
   // AI gap suggestions (optional): free slots get a "這段可以做什麼？" prompt
   onSuggestGap?: (gap: ItineraryGap) => void;
   activeGapKey?: string | null;
+  // AI rain plan (optional)
+  onRainPlan?: () => void;
+  rainPlanLoading?: boolean;
 }
 
 const ItineraryDay: React.FC<ItineraryDayProps> = ({ 
@@ -77,7 +81,9 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
   focusedItemId,
   onFocusIssue,
   onSuggestGap,
-  activeGapKey
+  activeGapKey,
+  onRainPlan,
+  rainPlanLoading
 }) => {
   // Form states for editing existing transportation items
   const [showFlightForm, setShowFlightForm] = useState(false);
@@ -408,7 +414,7 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
             {format(day.date, 'EEEE, MMM d')}
           </p>
         </div>
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
           <div className="text-xs text-gray-400">
             {items.length} {items.length === 1 ? 'activity' : 'activities'}
           </div>
@@ -433,6 +439,16 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
             >
               <ShieldCheckIcon className="h-4 w-4 mr-1" />
               {healthCheckLoading ? '檢查中…' : healthCheckDone ? '重新健檢' : '行程健檢'}
+            </button>
+          )}
+          {onRainPlan && items.length > 0 && (
+            <button
+              onClick={onRainPlan}
+              disabled={rainPlanLoading}
+              className="inline-flex items-center px-2.5 py-1 border border-blue-600 text-blue-700 bg-white text-xs font-medium rounded hover:bg-blue-50 disabled:opacity-50"
+            >
+              <CloudIcon className="h-4 w-4 mr-1" />
+              {rainPlanLoading ? '準備中…' : '雨天備案'}
             </button>
           )}
         </div>

@@ -332,6 +332,16 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - AI Rain Plan (雨天備案)** 🆕 **NEW**
+Prepare indoor alternatives for a day's outdoor items, any time while planning.
+- **Entry point**: "雨天備案" button in each Day header on the Trip Planning page
+- **Outdoor or not**: from the Google place type (park, zoo → 戶外; temple, market → 部分戶外; museum → 室內); Gemini corrects unclear cases by name
+- **Alternatives**: up to 2 real indoor places within ~1.5 km of each outdoor item (museums, aquariums, malls, cafés…), open during the same time slot, with travel time from the original place and a reason
+- **Forecast**: Google Weather daily forecast when the day is within 10 days (condition, rain probability, temperatures); otherwise a note that the forecast isn't available yet
+- **Planning aid only**: nothing extra is saved. "改成這個" swaps the item for the alternative (same time and duration, original named in the notes); undo from the toast; "Save Itinerary" still required
+- **API**: `POST /api/v1/trips/{trip_id}/ai/rain-plan`
+- **Tests**: `python-backend/tests/test_rain_plan.py` (pytest), `client/src/services/rainPlan.test.ts` (Jest)
+
 ### **2026-11-30 - Secrets moved to Secret Manager** 🔒
 - The JWT `SECRET_KEY` for Cloud Run now comes from Secret Manager (secret `travel-diary-jwt-secret`, read by `travel-diary-run-sa`); the old key, which was committed to this public repo, was replaced
 - `env-cloudrun.yaml` is no longer tracked; the backend doesn't use a Maps API key (Google calls use ADC)

@@ -63,13 +63,18 @@ async def generate_structured(
     system_instruction: Optional[str] = None,
     model: Optional[str] = None,
     temperature: float = 0.2,
+    thinking_budget: Optional[int] = None,
 ) -> T:
-    """Return the answer parsed into the given Pydantic model (JSON mode with a response schema)."""
+    """Return the answer parsed into the given Pydantic model (JSON mode with a response schema).
+
+    `thinking_budget` caps the model's thinking tokens (0 = off); lower is faster. None = model default.
+    """
     config = types.GenerateContentConfig(
         system_instruction=system_instruction,
         temperature=temperature,
         response_mime_type="application/json",
         response_schema=schema,
+        thinking_config=types.ThinkingConfig(thinking_budget=thinking_budget) if thinking_budget is not None else None,
     )
     resp = await _generate(prompt, config, model)
     if isinstance(resp.parsed, schema):

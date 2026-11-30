@@ -37,6 +37,13 @@
 - **DashboardPage.tsx** - User dashboard
 - **AuthContext.tsx** - Authentication state
 
+### 🆕 **NEW COMPONENTS** - AI Rain Plan (2026-11-30)
+- **RainPlanPanel.tsx** - forecast card, outdoor items with up to 2 indoor alternatives ("改成這個"), indoor items summary; shown in the Map View card
+- **rainPlan.ts** - API call, `applyRainAlternative`, exposure styles
+- **ItineraryDay.tsx** (updated) - "雨天備案" button in the Day header (optional `onRainPlan` / `rainPlanLoading` props); header actions wrap on narrow screens
+- **TripPlanningPage.tsx** (updated) - rain plan state, swap with undo, map overlay (outdoor stops ringed, alternatives A/B)
+- Backend: `services/rain_plan_service.py`, `models/rain_plan.py`, `maps_service.get_daily_forecast` (Google Weather API), place types in `get_place_hours`, `thinking_budget` option in `gemini_service.generate_structured`
+
 ### 🆕 **NEW COMPONENTS** - AI Gap Suggestions (2026-11-30)
 - **GapSuggestionPanel.tsx** - "這段可以做什麼？" panel: category filters, up to 3 suggestions (time slot, travel in/out, hours, reason, warnings), add to itinerary; shown in the Map View card
 - **gapSuggestions.ts** - `findGaps` (free slots ≥ 60 min), API call, `suggestionToItem`

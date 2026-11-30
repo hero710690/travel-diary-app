@@ -20,6 +20,14 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import ShareModal from '../components/ShareModal';
 import TripHealthCheckPanel, { IssueResolution } from '../components/TripHealthCheckPanel';
 import GapSuggestionPanel from '../components/GapSuggestionPanel';
+import RainPlanPanel from '../components/RainPlanPanel';
+import {
+  applyRainAlternative,
+  rainPlanService,
+  RainAlternative,
+  RainItemPlan,
+  RainPlanResult,
+} from '../services/rainPlan';
 import {
   findGaps,
   gapSuggestionService,
@@ -561,6 +569,17 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   const [gapFocusPlaceId, setGapFocusPlaceId] = useState<string | null>(null);
   const gapRequestRef = useRef(0);
   const gapCacheRef = useRef<Record<string, GapSuggestionResult>>({});
+  // AI rain plan (雨天備案) - same Map View card slot; planning aid only, nothing extra is saved
+  const [rainPlan, setRainPlan] = useState<{
+    day: number;
+    status: 'loading' | 'done' | 'error';
+    result?: RainPlanResult;
+    error?: string;
+    signature?: string;
+  } | null>(null);
+  const [rainSwapped, setRainSwapped] = useState<Record<string, string>>({});
+  const [rainFocusItemId, setRainFocusItemId] = useState<string | null>(null);
+  const rainRequestRef = useRef(0);
 
   // Get visible days based on timeline selection
   const getVisibleDays = () => {
@@ -1232,6 +1251,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   const runHealthCheck = async (dayNumber: number) => {
     if (!id) return;
     closeGapPanel();
+    closeRainPlan();
     const requestId = ++healthRequestRef.current;
     const dayItems = itinerary.filter(item => item.day === dayNumber);
     setHealthCheck({ day: dayNumber, status: 'loading' });
@@ -1390,6 +1410,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
 
   const openGapPanel = (gap: ItineraryGap) => {
     if (healthCheck) closeHealthCheck();
+    if (rainPlan) closeRainPlan();
     setGapAddedPlaceIds([]);
     setGapFocusPlaceId(null);
     runGapSuggestions(gap, 'all');
@@ -1491,6 +1512,106 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
       },
     };
   }, [gapPanel, gapFocusPlaceId, gapAddedPlaceIds, itinerary]);
+
+  // ---- AI rain plan ----
+  const runRainPlan = async (dayNumber: number) => {
+    if (!id) return;
+    if (healthCheck) closeHealthCheck();
+    if (gapPanel) closeGapPanel();
+    const requestId = ++rainRequestRef.current;
+    setRainPlan({ day: dayNumber, status: 'loading' });
+    setRainSwapped({});
+    setRainFocusItemId(null);
+    try {
+      const result = await rainPlanService.plan(id, dayNumber, itinerary);
+      if (requestId !== rainRequestRef.current) return; // a newer request was started
+      setRainPlan({ day: dayNumber, status: 'done', result, signature: daySignature(itinerary, dayNumber) });
+    } catch (error: any) {
+      if (requestId !== rainRequestRef.current) return;
+      const message = error?.code === 'ECONNABORTED'
+        ? '產生逾時，請稍後再試。'
+        : error?.response?.data?.detail || '雨天備案產生失敗，請稍後再試。';
+      setRainPlan({ day: dayNumber, status: 'error', error: typeof message === 'string' ? message : '雨天備案產生失敗，請稍後再試。' });
+    }
+  };
+
+  const closeRainPlan = () => {
+    rainRequestRef.current++;
+    setRainPlan(null);
+    setRainSwapped({});
+    setRainFocusItemId(null);
+  };
+
+  const handleSwapRainAlternative = (plan: RainItemPlan, alt: RainAlternative) => {
+    const previousItinerary = itinerary;
+    const previousSwapped = rainSwapped;
+    setItinerary(applyRainAlternative(itinerary, plan.item_id, alt));
+    setRainSwapped({ ...rainSwapped, [plan.item_id]: alt.name });
+    toast((t) => (
+      <span className="flex items-center gap-3 text-sm">
+        {plan.title} 已換成 {alt.name}
+        <button
+          className="px-2 py-0.5 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
+          onClick={() => {
+            setItinerary(previousItinerary);
+            setRainSwapped(previousSwapped);
+            toast.dismiss(t.id);
+          }}
+        >
+          復原
+        </button>
+      </span>
+    ), { duration: 6000 });
+  };
+
+  const isRainPlanStale = !!rainPlan && rainPlan.status === 'done'
+    && rainPlan.signature !== daySignature(itinerary, rainPlan.day);
+
+  // Map overlay for the rain plan: the day's stops (outdoor ones ringed) and the focused item's alternatives
+  const rainOverlay = useMemo<HealthOverlay | undefined>(() => {
+    if (!rainPlan || rainPlan.status !== 'done' || !rainPlan.result) return undefined;
+    const plans = rainPlan.result.items;
+    const planById: Record<string, RainItemPlan> = {};
+    plans.forEach(p => { planById[p.item_id] = p; });
+    const dayStops = itinerary
+      .filter(item => item.day === rainPlan.day && planById[item.id])
+      .map(item => ({ item, c: item.location?.coordinates || item.place?.coordinates }))
+      .filter(({ c }) => c && typeof c.lat === 'number' && typeof c.lng === 'number')
+      .sort((a, b) => (a.item.time || '').localeCompare(b.item.time || ''));
+    if (!dayStops.length) return undefined;
+
+    const affectedIds = plans.filter(p => (p.exposure === 'outdoor' || p.exposure === 'partly') && !rainSwapped[p.item_id]).map(p => p.item_id);
+    const focusId = rainFocusItemId || affectedIds.find(itemId => planById[itemId].alternatives.length) || null;
+    const focused = dayStops.find(s => s.item.id === focusId);
+    const alternatives = focused && !rainSwapped[focused.item.id] ? planById[focused.item.id].alternatives : [];
+
+    const stops: HealthOverlay['stops'] = dayStops.map(({ item, c }, index) => ({
+      id: item.id,
+      position: { lat: c!.lat, lng: c!.lng },
+      label: String(index + 1),
+      title: `${index + 1}. ${item.title}`,
+      ringColor: affectedIds.includes(item.id) ? '#f59e0b' : undefined,
+      highlighted: item.id === focusId,
+    }));
+    alternatives.forEach((alt, index) => stops.push({
+      id: `rain-${alt.place_id}`,
+      position: { lat: alt.lat, lng: alt.lng },
+      label: String.fromCharCode(65 + index),
+      title: `${String.fromCharCode(65 + index)}. ${alt.name}（雨天備案）`,
+    }));
+    const segments: HealthOverlay['segments'] = focused
+      ? alternatives.map(alt => ({ from: { lat: focused.c!.lat, lng: focused.c!.lng }, to: { lat: alt.lat, lng: alt.lng }, color: '#3b82f6', dashed: true }))
+      : [];
+
+    return {
+      fitKey: `rain-${rainPlan.day}-${rainPlan.result.date}`,
+      stops,
+      segments,
+      onStopClick: (stopId: string) => {
+        if (planById[stopId]) setRainFocusItemId(stopId);
+      },
+    };
+  }, [rainPlan, rainSwapped, rainFocusItemId, itinerary]);
 
   const handleUpdateDayNotes = async (day: number, notes: string) => {
     if (!tripData || !id) return;
@@ -2586,8 +2707,27 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 </div>
               )}
 
+              {/* AI rain plan panel - same slot as the other AI panels */}
+              {rainPlan && !healthCheck && !gapPanel && (
+                <div className="mb-4">
+                  <RainPlanPanel
+                    day={rainPlan.day}
+                    status={rainPlan.status}
+                    result={rainPlan.result}
+                    error={rainPlan.error}
+                    isStale={isRainPlanStale}
+                    swapped={rainSwapped}
+                    focusedItemId={rainFocusItemId}
+                    onSwap={handleSwapRainAlternative}
+                    onFocus={(plan) => setRainFocusItemId(plan.item_id)}
+                    onRerun={() => runRainPlan(rainPlan.day)}
+                    onClose={closeRainPlan}
+                  />
+                </div>
+              )}
+
               {/* Search Places and Selected Places - responsive layout (kept mounted while an AI panel is open) */}
-              <div className={healthCheck || gapPanel ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
+              <div className={healthCheck || gapPanel || rainPlan ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
                 {/* Search Places - left side */}
                 <div>
                   <h3 className="text-md font-medium text-gray-800 mb-3 text-left">Search Places</h3>
@@ -2635,7 +2775,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 onPlaceSelect={handleMapPlaceSelect}
                 markers={getMapMarkers()}
                 className={`w-full h-96 rounded-lg ${!isMapReady ? 'opacity-50' : ''}`}
-                healthOverlay={healthOverlay || gapOverlay}
+                healthOverlay={healthOverlay || gapOverlay || rainOverlay}
               />
               
               {/* Map Legend */}
@@ -2667,6 +2807,18 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                       <div className="flex items-center">
                         <div className="w-4 border-t-2 border-dashed border-amber-500 mr-2"></div>
                         <span className="text-gray-600">繞路路段</span>
+                      </div>
+                    </>
+                  )}
+                  {!healthOverlay && !gapOverlay && rainOverlay && (
+                    <>
+                      <div className="flex items-center">
+                        <div className="w-3 h-3 rounded-full bg-blue-500 mr-2 ring-2 ring-amber-400"></div>
+                        <span className="text-gray-600">下雨會受影響</span>
+                      </div>
+                      <div className="flex items-center">
+                        <div className="w-4 border-t-2 border-dashed border-blue-500 mr-2"></div>
+                        <span className="text-gray-600">室內備案 A/B</span>
                       </div>
                     </>
                   )}
@@ -2814,6 +2966,8 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                         onFocusIssue={handleFocusHealthIssue}
                         onSuggestGap={openGapPanel}
                         activeGapKey={gapPanel?.gap.day === day.dayNumber ? gapPanel.gap.key : null}
+                        onRainPlan={() => runRainPlan(day.dayNumber)}
+                        rainPlanLoading={rainPlan?.day === day.dayNumber && rainPlan.status === 'loading'}
                       />
                     );
                   })

@@ -4,9 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from ..models.gap_suggestion import GapSuggestionRequest, GapSuggestionResponse
 from ..models.health_check import HealthCheckRequest, HealthCheckResponse
+from ..models.rain_plan import RainPlanRequest, RainPlanResponse
 from ..models.user import User
 from ..services.gap_suggestion_service import run_gap_suggestions
 from ..services.health_check_service import run_health_check
+from ..services.rain_plan_service import run_rain_plan
 from ..services.service_factory import get_trip_service
 from .auth import get_current_user
 
@@ -65,3 +67,14 @@ async def gap_suggestions(
     """
     trip, _ = await _load_trip_day(trip_id, request.day, current_user)
     return await run_gap_suggestions(request, start_date=trip.start_date, destination=trip.destination)
+
+
+@router.post("/{trip_id}/ai/rain-plan", response_model=RainPlanResponse)
+async def rain_plan(
+    trip_id: str,
+    request: RainPlanRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Indoor alternatives for the day's outdoor items, plus the weather forecast within 10 days. Nothing is stored."""
+    trip, _ = await _load_trip_day(trip_id, request.day, current_user)
+    return await run_rain_plan(request, start_date=trip.start_date, destination=trip.destination)
