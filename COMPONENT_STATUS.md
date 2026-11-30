@@ -93,6 +93,11 @@
 - **Hotel Booking APIs** - Hotel search and booking
   - Status: ✅ Active
   - Impact: Hotel search functionality
+- **Gemini on Vertex AI** - LLM for upcoming AI itinerary features (health check, gap suggestions)
+  - Backend: `python-backend/app/services/gemini_service.py` (`generate_text`, `generate_structured`)
+  - Auth: Application Default Credentials via Cloud Run SA `travel-diary-run-sa` (`roles/aiplatform.user`), no API key
+  - Config: `GEMINI_MODEL` (default `gemini-2.5-flash`), `GEMINI_LOCATION` (default `global`)
+  - Status: 🆕 Client ready, not yet used by any endpoint
 
 ### AWS Services
 - **DynamoDB** - Data storage

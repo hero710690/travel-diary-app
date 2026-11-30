@@ -332,6 +332,15 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - Gemini (Vertex AI) Client via ADC** 🆕 **FOUNDATION**
+Groundwork for AI itinerary features (trip health check, gap suggestions).
+- **New service** `python-backend/app/services/gemini_service.py`: `generate_text()` and `generate_structured()` (JSON output parsed into a Pydantic model)
+- **Auth via Application Default Credentials** — no API key. Cloud Run uses its service account `travel-diary-run-sa`; local dev uses `gcloud auth application-default login`
+- **Terraform**: enables `aiplatform.googleapis.com` and grants `roles/aiplatform.user` to the Cloud Run service account
+- **Dependencies**: added `google-genai==3.6.1`; upgraded `fastapi` 0.104.1 → 0.165.0, `pydantic` 2.5.0 → 2.14.4, `pydantic-settings` 2.1.0 → 2.15.0, `uvicorn` 0.24.0 → 0.55.0, `httpx` 0.25.2 → 0.29.0 (required by google-genai; OpenAPI paths/schemas verified identical before and after)
+- **Config**: `GEMINI_MODEL` (default `gemini-2.5-flash`), `GEMINI_LOCATION` (default `global`)
+- **Local check**: from `python-backend/`, run `python -m scripts.test_gemini`
+
 ### **2025-09-24 - Photo Management & Day Notes System** ✅ **NEW**
 
 #### **📸 Complete Photo Management System**

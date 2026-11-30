@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     # External APIs
     GOOGLE_MAPS_API_KEY: str = ""
 
+    # AI - Gemini on Vertex AI, authenticated via Application Default Credentials (no API key)
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_LOCATION: str = "global"
+
     class Config:
         env_file = ".env"
         case_sensitive = True

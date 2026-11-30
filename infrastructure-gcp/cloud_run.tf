@@ -23,6 +23,13 @@ resource "google_project_iam_member" "cloud_run_firestore" {
   member  = "serviceAccount:${google_service_account.cloud_run.email}"
 }
 
+# Grant Vertex AI (Gemini) access to Cloud Run service account - used via ADC, no API key
+resource "google_project_iam_member" "cloud_run_vertex_ai" {
+  project = var.project_id
+  role    = "roles/aiplatform.user"
+  member  = "serviceAccount:${google_service_account.cloud_run.email}"
+}
+
 # Cloud Run service
 resource "google_cloud_run_v2_service" "backend" {
   project  = var.project_id

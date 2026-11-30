@@ -31,6 +31,7 @@ resource "google_project_service" "apis" {
     "artifactregistry.googleapis.com",
     "firebase.googleapis.com",
     "firebasehosting.googleapis.com",
+    "aiplatform.googleapis.com",
   ])
 
   project = var.project_id
