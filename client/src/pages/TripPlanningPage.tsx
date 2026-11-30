@@ -19,6 +19,16 @@ import ItineraryDay from '../components/ItineraryDay';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ShareModal from '../components/ShareModal';
 import TripHealthCheckPanel, { IssueResolution } from '../components/TripHealthCheckPanel';
+import GapSuggestionPanel from '../components/GapSuggestionPanel';
+import {
+  findGaps,
+  gapSuggestionService,
+  suggestionToItem,
+  GapCategory,
+  GapSuggestion,
+  GapSuggestionResult,
+  ItineraryGap,
+} from '../services/gapSuggestions';
 import {
   healthCheckService,
   applyHealthAction,
@@ -538,6 +548,19 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   const [healthResolutions, setHealthResolutions] = useState<Record<string, IssueResolution>>({});
   const [healthFocus, setHealthFocus] = useState<{ issueId: string; itemId: string | null } | null>(null);
   const healthRequestRef = useRef(0);
+  // AI gap suggestions (補空檔推薦) - shares the Map View card slot with the health check panel
+  const [gapPanel, setGapPanel] = useState<{
+    gap: ItineraryGap;
+    category: GapCategory;
+    status: 'loading' | 'done' | 'error';
+    result?: GapSuggestionResult;
+    error?: string;
+    signature?: string;
+  } | null>(null);
+  const [gapAddedPlaceIds, setGapAddedPlaceIds] = useState<string[]>([]);
+  const [gapFocusPlaceId, setGapFocusPlaceId] = useState<string | null>(null);
+  const gapRequestRef = useRef(0);
+  const gapCacheRef = useRef<Record<string, GapSuggestionResult>>({});
 
   // Get visible days based on timeline selection
   const getVisibleDays = () => {
@@ -1208,6 +1231,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   // ---- AI health check ----
   const runHealthCheck = async (dayNumber: number) => {
     if (!id) return;
+    closeGapPanel();
     const requestId = ++healthRequestRef.current;
     const dayItems = itinerary.filter(item => item.day === dayNumber);
     setHealthCheck({ day: dayNumber, status: 'loading' });
@@ -1337,6 +1361,128 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
       },
     };
   }, [healthCheck, healthResolutions, healthFocus, itinerary]);
+
+  // ---- AI gap suggestions ----
+  const runGapSuggestions = async (gap: ItineraryGap, category: GapCategory) => {
+    if (!id) return;
+    const requestId = ++gapRequestRef.current;
+    const signature = daySignature(itinerary, gap.day);
+    const cacheKey = `${gap.key}|${gap.start}-${gap.end}|${category}|${signature}|${selectedPlaces.length}`;
+    const cached = gapCacheRef.current[cacheKey];
+    if (cached) {
+      setGapPanel({ gap, category, status: 'done', result: cached, signature });
+      return;
+    }
+    setGapPanel({ gap, category, status: 'loading' });
+    try {
+      const result = await gapSuggestionService.suggest(id, gap, itinerary, category, selectedPlaces);
+      if (requestId !== gapRequestRef.current) return; // a newer request was started
+      gapCacheRef.current[cacheKey] = result;
+      setGapPanel({ gap, category, status: 'done', result, signature });
+    } catch (error: any) {
+      if (requestId !== gapRequestRef.current) return;
+      const message = error?.code === 'ECONNABORTED'
+        ? '推薦逾時，請稍後再試。'
+        : error?.response?.data?.detail || '推薦失敗，請稍後再試。';
+      setGapPanel({ gap, category, status: 'error', error: typeof message === 'string' ? message : '推薦失敗，請稍後再試。' });
+    }
+  };
+
+  const openGapPanel = (gap: ItineraryGap) => {
+    if (healthCheck) closeHealthCheck();
+    setGapAddedPlaceIds([]);
+    setGapFocusPlaceId(null);
+    runGapSuggestions(gap, 'all');
+  };
+
+  const closeGapPanel = () => {
+    gapRequestRef.current++;
+    setGapPanel(null);
+    setGapAddedPlaceIds([]);
+    setGapFocusPlaceId(null);
+  };
+
+  // Re-run for the same slot with the current itinerary (the gap may have shrunk after adding a place)
+  const rerunGapSuggestions = (category?: GapCategory) => {
+    if (!gapPanel) return;
+    const old = gapPanel.gap;
+    const current = findGaps(itinerary, old.day).find(g => g.key === old.key)
+      || findGaps(itinerary, old.day).find(g => g.afterItemId === old.afterItemId || g.beforeItemId === old.beforeItemId);
+    setGapFocusPlaceId(null);
+    if (!current) {
+      setGapPanel({ ...gapPanel, category: category || gapPanel.category, status: 'error', error: '這段空檔已經排滿了，沒有足夠的時間再加行程。' });
+      return;
+    }
+    runGapSuggestions(current, category || gapPanel.category);
+  };
+
+  const handleAddGapSuggestion = (suggestion: GapSuggestion) => {
+    if (!gapPanel) return;
+    const previousItinerary = itinerary;
+    const previousAdded = gapAddedPlaceIds;
+    setItinerary([...itinerary, suggestionToItem(suggestion, gapPanel.gap.day)]);
+    setGapAddedPlaceIds([...gapAddedPlaceIds, suggestion.place_id]);
+    toast((t) => (
+      <span className="flex items-center gap-3 text-sm">
+        已加入：{suggestion.start} {suggestion.name}
+        <button
+          className="px-2 py-0.5 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
+          onClick={() => {
+            setItinerary(previousItinerary);
+            setGapAddedPlaceIds(previousAdded);
+            toast.dismiss(t.id);
+          }}
+        >
+          復原
+        </button>
+      </span>
+    ), { duration: 6000 });
+  };
+
+  const isGapPanelStale = !!gapPanel && gapPanel.status === 'done'
+    && gapPanel.signature !== daySignature(itinerary, gapPanel.gap.day);
+
+  // Map overlay for gap suggestions: the items before/after the slot and lettered suggestions
+  const gapOverlay = useMemo<HealthOverlay | undefined>(() => {
+    if (!gapPanel || gapPanel.status !== 'done' || !gapPanel.result?.suggestions.length) return undefined;
+    const coordsOf = (itemId: string) => {
+      const item = itinerary.find(i => i.id === itemId);
+      const c = item?.location?.coordinates || item?.place?.coordinates;
+      return item && c && typeof c.lat === 'number' && typeof c.lng === 'number'
+        ? { item, position: { lat: c.lat, lng: c.lng } }
+        : null;
+    };
+    const before = coordsOf(gapPanel.gap.afterItemId);
+    const after = coordsOf(gapPanel.gap.beforeItemId);
+    const suggestions = gapPanel.result.suggestions;
+    const focused = suggestions.find(s => s.place_id === gapFocusPlaceId) || suggestions[0];
+    const focusedPos = { lat: focused.lat, lng: focused.lng };
+
+    const stops: HealthOverlay['stops'] = [];
+    if (before) stops.push({ id: before.item.id, position: before.position, label: '前', title: `前一站：${before.item.title}` });
+    if (after) stops.push({ id: after.item.id, position: after.position, label: '後', title: `下一站：${after.item.title}` });
+    suggestions.forEach((s, index) => stops.push({
+      id: s.place_id,
+      position: { lat: s.lat, lng: s.lng },
+      label: String.fromCharCode(65 + index),
+      title: `${String.fromCharCode(65 + index)}. ${s.name}（${s.start}）`,
+      ringColor: gapAddedPlaceIds.includes(s.place_id) ? '#16a34a' : undefined,
+      highlighted: s.place_id === focused.place_id,
+    }));
+
+    const segments: HealthOverlay['segments'] = [];
+    if (before) segments.push({ from: before.position, to: focusedPos, color: '#3b82f6', dashed: true });
+    if (after) segments.push({ from: focusedPos, to: after.position, color: '#3b82f6', dashed: true });
+
+    return {
+      fitKey: `gap-${gapPanel.gap.key}-${gapPanel.category}-${suggestions.map(s => s.place_id).join(',')}`,
+      stops,
+      segments,
+      onStopClick: (stopId: string) => {
+        if (suggestions.some(s => s.place_id === stopId)) setGapFocusPlaceId(stopId);
+      },
+    };
+  }, [gapPanel, gapFocusPlaceId, gapAddedPlaceIds, itinerary]);
 
   const handleUpdateDayNotes = async (day: number, notes: string) => {
     if (!tripData || !id) return;
@@ -2408,8 +2554,32 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 </div>
               )}
 
-              {/* Search Places and Selected Places - responsive layout (kept mounted while the health check panel is open) */}
-              <div className={healthCheck ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
+              {/* AI gap suggestions panel - same slot as the health check panel */}
+              {gapPanel && !healthCheck && (
+                <div className="mb-4">
+                  <GapSuggestionPanel
+                    gap={gapPanel.gap}
+                    afterTitle={itinerary.find(i => i.id === gapPanel.gap.afterItemId)?.title}
+                    beforeTitle={itinerary.find(i => i.id === gapPanel.gap.beforeItemId)?.title}
+                    category={gapPanel.category}
+                    hasWishlist={selectedPlaces.length > 0}
+                    status={gapPanel.status}
+                    result={gapPanel.result}
+                    error={gapPanel.error}
+                    isStale={isGapPanelStale}
+                    addedPlaceIds={gapAddedPlaceIds}
+                    focusedPlaceId={gapFocusPlaceId}
+                    onCategoryChange={(category) => rerunGapSuggestions(category)}
+                    onAdd={handleAddGapSuggestion}
+                    onFocus={(suggestion) => setGapFocusPlaceId(suggestion.place_id)}
+                    onRerun={() => rerunGapSuggestions()}
+                    onClose={closeGapPanel}
+                  />
+                </div>
+              )}
+
+              {/* Search Places and Selected Places - responsive layout (kept mounted while an AI panel is open) */}
+              <div className={healthCheck || gapPanel ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
                 {/* Search Places - left side */}
                 <div>
                   <h3 className="text-md font-medium text-gray-800 mb-3 text-left">Search Places</h3>
@@ -2457,7 +2627,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 onPlaceSelect={handleMapPlaceSelect}
                 markers={getMapMarkers()}
                 className={`w-full h-96 rounded-lg ${!isMapReady ? 'opacity-50' : ''}`}
-                healthOverlay={healthOverlay}
+                healthOverlay={healthOverlay || gapOverlay}
               />
               
               {/* Map Legend */}
@@ -2489,6 +2659,18 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                       <div className="flex items-center">
                         <div className="w-4 border-t-2 border-dashed border-amber-500 mr-2"></div>
                         <span className="text-gray-600">繞路路段</span>
+                      </div>
+                    </>
+                  )}
+                  {!healthOverlay && gapOverlay && (
+                    <>
+                      <div className="flex items-center">
+                        <div className="w-3 h-3 rounded-full bg-blue-500 mr-2 ring-2 ring-blue-200"></div>
+                        <span className="text-gray-600">推薦地點 A/B/C</span>
+                      </div>
+                      <div className="flex items-center">
+                        <div className="w-4 border-t-2 border-dashed border-blue-500 mr-2"></div>
+                        <span className="text-gray-600">順路去的路線</span>
                       </div>
                     </>
                   )}
@@ -2622,6 +2804,8 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                         travelSegments={healthCheck?.day === day.dayNumber ? healthCheck.result?.travel : undefined}
                         focusedItemId={healthCheck?.day === day.dayNumber ? healthFocus?.itemId : null}
                         onFocusIssue={handleFocusHealthIssue}
+                        onSuggestGap={openGapPanel}
+                        activeGapKey={gapPanel?.gap.day === day.dayNumber ? gapPanel.gap.key : null}
                       />
                     );
                   })

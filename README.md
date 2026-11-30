@@ -332,7 +332,18 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
-### **2026-11-30 - AI Trip Health Check (行程健檢)** 🆕 **NEW**
+### **2026-11-30 - AI Gap Suggestions (補空檔推薦)** 🆕 **NEW**
+Fill a free slot in the day with a real place that fits.
+- **Entry point**: a dashed "這段可以做什麼？" prompt appears between items with ≥ 60 free minutes (when the item before or after has a location)
+- **Candidates**: Google Places Nearby Search around the items before/after the slot (popular, rating ≥ 4.0 with ≥ 100 reviews) plus the planning page's Selected Places (wishlist); filters 全部 / 願望清單 / 景點 / 購物 / 咖啡廳 / 餐廳
+- **Fits the slot**: real travel time in and out (Routes API) and that day's opening hours; suggested start and stay are computed, with warnings such as "17:30 關門，只能待 45 分鐘"
+- **Gemini** picks up to 3 for this trip (wishlist first, variety vs. the rest of the day) and writes the reason; if Gemini fails, the top-ranked ones are shown with rule-based reasons
+- **Add**: puts the place into the slot as an activity with "AI 推薦：<reason>" in its notes; undo from the toast; "Save Itinerary" still required
+- **Map**: before/after stops, lettered suggestions and a dashed route through the selected one
+- **API**: `POST /api/v1/trips/{trip_id}/ai/gap-suggestions`
+- **Tests**: `python-backend/tests/test_gap_suggestions.py` (pytest), `client/src/services/gapSuggestions.test.ts` (Jest)
+
+### **2026-11-30 - AI Trip Health Check (行程健檢)**
 Check one day of the itinerary against real Google data and apply suggested fixes with one click.
 - **Entry point**: "行程健檢" button in each Day header on the Trip Planning page
 - **Checks**: opening hours (closed that weekday / not open yet / closes during visit, via Places API (New)), time overlaps, too-tight travel time (Routes API), zig-zag route order

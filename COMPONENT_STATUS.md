@@ -37,6 +37,13 @@
 - **DashboardPage.tsx** - User dashboard
 - **AuthContext.tsx** - Authentication state
 
+### 🆕 **NEW COMPONENTS** - AI Gap Suggestions (2026-11-30)
+- **GapSuggestionPanel.tsx** - "這段可以做什麼？" panel: category filters, up to 3 suggestions (time slot, travel in/out, hours, reason, warnings), add to itinerary; shown in the Map View card
+- **gapSuggestions.ts** - `findGaps` (free slots ≥ 60 min), API call, `suggestionToItem`
+- **ItineraryDay.tsx** (updated) - dashed "這段可以做什麼？" prompt between items (optional `onSuggestGap` / `activeGapKey` props)
+- **TripPlanningPage.tsx** (updated) - gap panel state, add with undo, map overlay (before/after stops, lettered suggestions, dashed route)
+- Backend: `services/gap_suggestion_service.py`, `models/gap_suggestion.py`, `maps_service.search_nearby`, route in `routes/ai.py`
+
 ### 🆕 **NEW COMPONENTS** - AI Trip Health Check (2026-11-30)
 - **TripHealthCheckPanel.tsx** - Health check results panel (issues, apply/ignore, handled list), shown in the Map View card
 - **healthCheck.ts** - Health check API call, `applyHealthAction`, `daySignature`, `itemTimeWindow` (timezone-safe transport window), severity styles

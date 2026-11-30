@@ -14,8 +14,10 @@ import toast from 'react-hot-toast';
 import {
   PlusIcon,
   ShieldCheckIcon,
+  SparklesIcon,
 } from '@heroicons/react/24/outline';
 import { HealthCheckIssue, TravelSegment, SEVERITY_STYLES, TRAVEL_MODE_LABELS } from '../services/healthCheck';
+import { findGaps, formatGapLength, ItineraryGap } from '../services/gapSuggestions';
 
 interface Place {
   place_id: string;
@@ -49,6 +51,9 @@ interface ItineraryDayProps {
   travelSegments?: TravelSegment[];
   focusedItemId?: string | null;
   onFocusIssue?: (issue: HealthCheckIssue) => void;
+  // AI gap suggestions (optional): free slots get a "這段可以做什麼？" prompt
+  onSuggestGap?: (gap: ItineraryGap) => void;
+  activeGapKey?: string | null;
 }
 
 const ItineraryDay: React.FC<ItineraryDayProps> = ({ 
@@ -70,7 +75,9 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
   healthIssuesByItem,
   travelSegments,
   focusedItemId,
-  onFocusIssue
+  onFocusIssue,
+  onSuggestGap,
+  activeGapKey
 }) => {
   // Form states for editing existing transportation items
   const [showFlightForm, setShowFlightForm] = useState(false);
@@ -119,6 +126,11 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
     const timeB = getSortTime(b);
     return timeA.localeCompare(timeB);
   });
+
+  const gapsByNextItem: Record<string, ItineraryGap> = {};
+  if (onSuggestGap) {
+    findGaps(items, day.dayNumber).forEach((gap) => { gapsByNextItem[gap.beforeItemId] = gap; });
+  }
 
   // Flight handling functions removed - using top-level Add Flight button instead
   // const handleAddFlight = (flightInfo: FlightInfo) => { ... }
@@ -478,9 +490,28 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
               : null;
             const travelTooTight = !!travel && liveGap !== null && travel.minutes > liveGap;
             const itemIssues = healthIssuesByItem?.[item.id] || [];
+            const gapBefore = gapsByNextItem[item.id];
 
             return (
               <div key={item.id}>
+                {gapBefore && (
+                  <button
+                    onClick={() => onSuggestGap?.(gapBefore)}
+                    className={`w-full mb-2 flex items-center justify-between gap-2 rounded-lg border-2 border-dashed px-3 py-2 text-left text-sm ${
+                      activeGapKey === gapBefore.key
+                        ? 'border-blue-400 bg-blue-50 text-blue-800'
+                        : 'border-blue-200 text-blue-700 hover:bg-blue-50 hover:border-blue-300'
+                    }`}
+                  >
+                    <span className="flex items-center font-medium">
+                      <SparklesIcon className="h-4 w-4 mr-1.5 flex-shrink-0" />
+                      這段可以做什麼？
+                    </span>
+                    <span className="text-xs text-blue-600 whitespace-nowrap">
+                      {gapBefore.start}–{gapBefore.end} · {formatGapLength(gapBefore.minutes)}
+                    </span>
+                  </button>
+                )}
                 {travel && (
                   <div className="flex items-center pl-6 -mt-1 mb-2 text-xs">
                     <span className={`w-0.5 h-5 mr-2 ${travelTooTight ? 'bg-red-300' : 'bg-gray-200'}`}></span>

@@ -15,6 +15,10 @@ from google.auth.transport.requests import Request
 
 PLACES_URL = "https://places.googleapis.com/v1/places/{place_id}"
 ROUTE_MATRIX_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
+NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
+_NEARBY_FIELDS = ",".join("places." + f for f in (
+    "id", "displayName", "formattedAddress", "location", "rating", "userRatingCount", "primaryType",
+    "primaryTypeDisplayName", "businessStatus", "regularOpeningHours.periods"))
 _SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 _CACHE_TTL_SECONDS = 24 * 3600
 
@@ -25,6 +29,20 @@ LatLng = Tuple[float, float]
 class PlaceHours:
     business_status: Optional[str]          # OPERATIONAL / CLOSED_TEMPORARILY / CLOSED_PERMANENTLY
     periods: Optional[List[Dict[str, Any]]]  # regularOpeningHours.periods; None = no hours data
+
+
+@dataclass
+class NearbyPlace:
+    place_id: str
+    name: str
+    address: str
+    lat: float
+    lng: float
+    rating: Optional[float]
+    rating_count: int
+    primary_type: Optional[str]
+    type_label: Optional[str]
+    hours: PlaceHours
 
 
 @dataclass
@@ -98,6 +116,46 @@ async def get_place_hours(place_id: str, client: httpx.AsyncClient) -> Optional[
     )
     _cache_set(key, result)
     return result
+
+
+async def search_nearby(center: LatLng, radius_m: int, included_types: List[str], language: str,
+                        client: httpx.AsyncClient) -> List[NearbyPlace]:
+    """Popular places of the given types around a point (Places API (New) Nearby Search). Empty list on failure."""
+    radius_m = int(max(100, min(radius_m, 50000)))
+    key = ("nearby", round(center[0], 3), round(center[1], 3), radius_m, tuple(sorted(included_types)), language)
+    found, cached = _cache_get(key)
+    if found:
+        return cached
+    try:
+        resp = await client.post(
+            NEARBY_URL,
+            json={"includedTypes": included_types, "maxResultCount": 20, "rankPreference": "POPULARITY",
+                  "languageCode": language,
+                  "locationRestriction": {"circle": {"center": {"latitude": center[0], "longitude": center[1]},
+                                                     "radius": radius_m}}},
+            headers={**await _auth.headers(), "X-Goog-FieldMask": _NEARBY_FIELDS},
+        )
+    except httpx.HTTPError:
+        return []
+    if resp.status_code != 200:
+        return []
+    places = []
+    for p in resp.json().get("places", []):
+        loc = p.get("location") or {}
+        if not p.get("id") or "latitude" not in loc or "longitude" not in loc:
+            continue
+        places.append(NearbyPlace(
+            place_id=p["id"],
+            name=(p.get("displayName") or {}).get("text") or "",
+            address=p.get("formattedAddress") or "",
+            lat=loc["latitude"], lng=loc["longitude"],
+            rating=p.get("rating"), rating_count=p.get("userRatingCount") or 0,
+            primary_type=p.get("primaryType"),
+            type_label=(p.get("primaryTypeDisplayName") or {}).get("text"),
+            hours=PlaceHours(p.get("businessStatus"), (p.get("regularOpeningHours") or {}).get("periods")),
+        ))
+    _cache_set(key, places)
+    return places
 
 
 async def _matrix_minutes(origin: LatLng, dest: LatLng, mode: str, client: httpx.AsyncClient) -> Optional[int]:

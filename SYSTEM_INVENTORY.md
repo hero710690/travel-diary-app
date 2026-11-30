@@ -557,6 +557,7 @@ interface User {
 
 ### AI Endpoints
 - `POST /api/v1/trips/:id/ai/health-check` - Check one day (body: `day`, `items[]` with id/title/time/duration/type/place_id/lat/lng); returns issues with apply-able actions, travel segments, unchecked item ids. Read-only, nothing is stored.
+- `POST /api/v1/trips/:id/ai/gap-suggestions` - Suggest places for a free slot (body: `day`, `items[]`, `after_item_id`, `before_item_id`, `start`, `end`, `category` all/sight/cafe/shopping/food/wishlist, `wishlist[]` with place_id/name/lat/lng/interest/rating); returns up to 3 real Google places with suggested start/duration, travel in/out, today's hours, warnings and a reason. Read-only, nothing is stored.
 
 ---
 

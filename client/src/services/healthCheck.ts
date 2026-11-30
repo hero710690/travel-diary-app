@@ -90,7 +90,7 @@ export const itemTimeWindow = (item: ItineraryItem): { start: number; end: numbe
   return { start, end: start + duration };
 };
 
-const toRequestItem = (item: ItineraryItem) => {
+export const toRequestItem = (item: ItineraryItem) => {
   const coords = item.location?.coordinates || item.place?.coordinates;
   const hasCoords = coords && typeof coords.lat === 'number' && typeof coords.lng === 'number';
   const window = itemTimeWindow(item);
