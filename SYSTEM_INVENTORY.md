@@ -555,6 +555,9 @@ interface User {
 - `GET /api/shared/:shareId` - Get shared trip
 - `POST /api/trips/:id/invite` - Invite collaborator
 
+### AI Endpoints
+- `POST /api/v1/trips/:id/ai/health-check` - Check one day (body: `day`, `items[]` with id/title/time/duration/type/place_id/lat/lng); returns issues with apply-able actions, travel segments, unchecked item ids. Read-only, nothing is stored.
+
 ---
 
 ## 📝 Recent Changes Log

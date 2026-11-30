@@ -332,6 +332,17 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-11-30 - AI Trip Health Check (行程健檢)** 🆕 **NEW**
+Check one day of the itinerary against real Google data and apply suggested fixes with one click.
+- **Entry point**: "行程健檢" button in each Day header on the Trip Planning page
+- **Checks**: opening hours (closed that weekday / not open yet / closes during visit, via Places API (New)), time overlaps, too-tight travel time (Routes API), zig-zag route order
+- **Japan note**: Google provides no transit data via API in Japan, so transit time there is estimated from driving time and labelled "估計"
+- **Gemini** rewrites findings in plain language and adds soft advice (pace, missing meals); if Gemini fails the rule-based texts are shown
+- **UI**: panel replaces the place-search area in the Map View card (map stays visible); issue badges on item cards; travel time between items; numbered stops, route lines and severity rings on the map
+- **Safe by design**: suggestions only change the on-screen itinerary ("Save Itinerary" still required), every change can be undone, nothing is sent until the user clicks
+- **API**: `POST /api/v1/trips/{trip_id}/ai/health-check` with the day's items (may be unsaved); Google APIs and Gemini use ADC, no API key
+- **Tests**: `python-backend/tests/test_health_check.py` (pytest), `client/src/services/healthCheck.test.ts` (Jest)
+
 ### **2026-11-30 - Gemini (Vertex AI) Client via ADC** 🆕 **FOUNDATION**
 Groundwork for AI itinerary features (trip health check, gap suggestions).
 - **New service** `python-backend/app/services/gemini_service.py`: `generate_text()` and `generate_structured()` (JSON output parsed into a Pydantic model)

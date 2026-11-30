@@ -37,6 +37,14 @@
 - **DashboardPage.tsx** - User dashboard
 - **AuthContext.tsx** - Authentication state
 
+### 🆕 **NEW COMPONENTS** - AI Trip Health Check (2026-11-30)
+- **TripHealthCheckPanel.tsx** - Health check results panel (issues, apply/ignore, handled list), shown in the Map View card
+- **healthCheck.ts** - Health check API call, `applyHealthAction`, `daySignature`, severity styles
+- **ItineraryDay.tsx** (updated) - "行程健檢" button, travel time between items, issue badges, focus ring (all optional props)
+- **GoogleMap.tsx** (updated) - optional `healthOverlay` prop: numbered stops, route lines, severity rings; regular markers unchanged
+- **TripPlanningPage.tsx** (updated) - health check state, apply with undo, map overlay
+- Backend: `routes/ai.py`, `services/health_check_service.py`, `services/maps_service.py`, `models/health_check.py`
+
 ### 🆕 **NEW COMPONENTS** - Sharing Feature (✅ Just Added)
 - **ShareModal.tsx** - Advanced share link generation and management
 - **SharedTripEditPage.tsx** - Editable shared trip interface
@@ -97,7 +105,10 @@
   - Backend: `python-backend/app/services/gemini_service.py` (`generate_text`, `generate_structured`)
   - Auth: Application Default Credentials via Cloud Run SA `travel-diary-run-sa` (`roles/aiplatform.user`), no API key
   - Config: `GEMINI_MODEL` (default `gemini-3.8-flash`), `GEMINI_LOCATION` (default `global`)
-  - Status: 🆕 Client ready, not yet used by any endpoint
+  - Status: 🆕 Used by the AI trip health check
+- **Places API (New) / Routes API (server-side)** - opening hours and travel time for the health check
+  - Backend: `python-backend/app/services/maps_service.py`, auth via ADC (no API key), 24h in-memory cache
+  - Note: no transit routes in Japan via API; transit time estimated from driving time
 
 ### AWS Services
 - **DynamoDB** - Data storage

@@ -191,7 +191,7 @@ def client():
     from app.routes import ai as ai_routes
     from app.routes.auth import get_current_user
 
-    trip = SimpleNamespace(start_date=START, duration=5, destination="Tokyo")
+    trip = SimpleNamespace(start_date=START, end_date="2027-03-18", duration=1, destination="Tokyo")  # stale duration
     service = SimpleNamespace(get_trip_by_id=mock.AsyncMock(return_value=trip))
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="u1", email="u@example.com")
     with mock.patch.object(ai_routes, "get_trip_service", return_value=service), \

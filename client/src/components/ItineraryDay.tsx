@@ -13,7 +13,9 @@ import TrainForm from './TrainForm'; // Added for train support
 import toast from 'react-hot-toast';
 import {
   PlusIcon,
+  ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
+import { HealthCheckIssue, TravelSegment, SEVERITY_STYLES, TRAVEL_MODE_LABELS } from '../services/healthCheck';
 
 interface Place {
   place_id: string;
@@ -39,6 +41,14 @@ interface ItineraryDayProps {
   tripEndDate?: string;
   dayNotes?: string;
   onUpdateDayNotes?: (day: number, notes: string) => Promise<void>;
+  // AI health check (all optional; without them the day renders exactly as before)
+  onHealthCheck?: () => void;
+  healthCheckLoading?: boolean;
+  healthCheckDone?: boolean;
+  healthIssuesByItem?: Record<string, HealthCheckIssue[]>;
+  travelSegments?: TravelSegment[];
+  focusedItemId?: string | null;
+  onFocusIssue?: (issue: HealthCheckIssue) => void;
 }
 
 const ItineraryDay: React.FC<ItineraryDayProps> = ({ 
@@ -53,7 +63,14 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
   tripStartDate,
   tripEndDate,
   dayNotes,
-  onUpdateDayNotes
+  onUpdateDayNotes,
+  onHealthCheck,
+  healthCheckLoading,
+  healthCheckDone,
+  healthIssuesByItem,
+  travelSegments,
+  focusedItemId,
+  onFocusIssue
 }) => {
   // Form states for editing existing transportation items
   const [showFlightForm, setShowFlightForm] = useState(false);
@@ -373,6 +390,16 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
               </div>
             ) : null;
           })()}
+          {onHealthCheck && items.length > 0 && (
+            <button
+              onClick={onHealthCheck}
+              disabled={healthCheckLoading}
+              className="inline-flex items-center px-2.5 py-1 border border-blue-600 text-blue-700 bg-white text-xs font-medium rounded hover:bg-blue-50 disabled:opacity-50"
+            >
+              <ShieldCheckIcon className="h-4 w-4 mr-1" />
+              {healthCheckLoading ? '檢查中…' : healthCheckDone ? '重新健檢' : '行程健檢'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -430,14 +457,44 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
             {/* Flight button removed - using top-level Add Flight button instead */}
           </div>
         ) : (
-          sortedItems.map((item) => {
+          sortedItems.map((item, index) => {
             // Check if this is a hotel/accommodation item
             // Only treat as hotel if explicitly typed as accommodation OR has hotelInfo
             // Don't rely solely on place.types since Google Maps may tag non-hotel places with 'lodging'
             const isHotelItem = item.type === 'accommodation' || !!item.hotelInfo;
+            const prevItem = index > 0 ? sortedItems[index - 1] : null;
+            const travel = prevItem
+              ? travelSegments?.find((t) => t.from_item_id === prevItem.id && t.to_item_id === item.id)
+              : undefined;
+            // Gap is computed from the current times so the connector stays correct after edits/applied fixes
+            const toMinutes = (t?: string) => {
+              const m = /^(\d{1,2}):(\d{2})/.exec(t || '');
+              return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+            };
+            const prevStart = prevItem ? toMinutes(prevItem.time) : null;
+            const itemStart = toMinutes(item.time);
+            const liveGap = travel && prevItem && prevStart !== null && itemStart !== null
+              ? itemStart - (prevStart + (prevItem.duration || 0))
+              : null;
+            const travelTooTight = !!travel && liveGap !== null && travel.minutes > liveGap;
+            const itemIssues = healthIssuesByItem?.[item.id] || [];
 
             return (
               <div key={item.id}>
+                {travel && (
+                  <div className="flex items-center pl-6 -mt-1 mb-2 text-xs">
+                    <span className={`w-0.5 h-5 mr-2 ${travelTooTight ? 'bg-red-300' : 'bg-gray-200'}`}></span>
+                    <span className={travelTooTight ? 'text-red-700' : 'text-gray-500'}>
+                      {TRAVEL_MODE_LABELS[travel.mode] || travel.mode}約 {travel.minutes} 分{travel.estimated ? '（估計）' : ''}
+                    </span>
+                    {travelTooTight && (
+                      <span className="ml-1 font-semibold text-red-700">
+                        · {liveGap !== null && liveGap <= 0 ? '沒有預留移動時間' : `只預留 ${liveGap} 分`}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className={focusedItemId === item.id ? 'rounded-lg ring-2 ring-blue-300' : ''}>
                 {item.flightInfo ? (
                   <FlightCard
                     flightInfo={item.flightInfo}
@@ -498,6 +555,20 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
                     onEditHotel={onEditHotel}
                     formatTime={formatTime}
                   />
+                )}
+                </div>
+                {itemIssues.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {itemIssues.map((issue) => (
+                      <button
+                        key={issue.id}
+                        onClick={() => onFocusIssue?.(issue)}
+                        className={`px-2 py-0.5 rounded-full border text-xs font-medium ${SEVERITY_STYLES[issue.severity].badge}`}
+                      >
+                        {issue.badge}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             );

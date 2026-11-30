@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { DndProvider } from 'react-dnd';
@@ -8,7 +8,7 @@ import { tripsService } from '../services/trips';
 import { Trip, ItineraryItem, FlightInfo, BusInfo, TrainInfo } from '../types';
 import { safeParseDate, addDaysToDate, getDaysDifferenceIgnoreTime, combineDateAndTime } from '../utils/dateUtils';
 import { safeExtractCoordinates, safeExtractPlaceCoordinates } from '../utils/coordinateUtils';
-import GoogleMap from '../components/GoogleMap';
+import GoogleMap, { HealthOverlay } from '../components/GoogleMap';
 import PlacesSearch from '../components/PlacesSearch';
 import HotelSearch from '../components/HotelSearch';
 import FlightForm from '../components/FlightForm';
@@ -18,6 +18,15 @@ import DraggablePlace from '../components/DraggablePlace';
 import ItineraryDay from '../components/ItineraryDay';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ShareModal from '../components/ShareModal';
+import TripHealthCheckPanel, { IssueResolution } from '../components/TripHealthCheckPanel';
+import {
+  healthCheckService,
+  applyHealthAction,
+  daySignature,
+  HealthCheckAction,
+  HealthCheckIssue,
+  HealthCheckResult,
+} from '../services/healthCheck';
 import toast from 'react-hot-toast';
 import {
   ArrowLeftIcon,
@@ -517,6 +526,18 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   // Timeline navigation state
   const [selectedDay, setSelectedDay] = useState<number>(1);
   const [showAllDays, setShowAllDays] = useState<boolean>(false);
+
+  // AI health check state (null = panel closed, map card shows place search as before)
+  const [healthCheck, setHealthCheck] = useState<{
+    day: number;
+    status: 'loading' | 'done' | 'error';
+    result?: HealthCheckResult;
+    error?: string;
+    signature?: string;
+  } | null>(null);
+  const [healthResolutions, setHealthResolutions] = useState<Record<string, IssueResolution>>({});
+  const [healthFocus, setHealthFocus] = useState<{ issueId: string; itemId: string | null } | null>(null);
+  const healthRequestRef = useRef(0);
 
   // Get visible days based on timeline selection
   const getVisibleDays = () => {
@@ -1176,10 +1197,143 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   };
 
   const handleMoveItineraryItem = (itemId: string, newDay: number) => {
-    setItinerary(prev => prev.map(item => 
+    setItinerary(prev => prev.map(item =>
       item.id === itemId ? { ...item, day: newDay } : item
     ));
   };
+
+  // ---- AI health check ----
+  const runHealthCheck = async (dayNumber: number) => {
+    if (!id) return;
+    const requestId = ++healthRequestRef.current;
+    const dayItems = itinerary.filter(item => item.day === dayNumber);
+    setHealthCheck({ day: dayNumber, status: 'loading' });
+    setHealthResolutions({});
+    setHealthFocus(null);
+    try {
+      const result = await healthCheckService.checkDay(id, dayNumber, dayItems);
+      if (requestId !== healthRequestRef.current) return; // a newer check was started
+      setHealthCheck({ day: dayNumber, status: 'done', result, signature: daySignature(itinerary, dayNumber) });
+    } catch (error: any) {
+      if (requestId !== healthRequestRef.current) return;
+      const message = error?.code === 'ECONNABORTED'
+        ? '檢查逾時，請稍後再試。'
+        : error?.response?.data?.detail || '健檢失敗，請稍後再試。';
+      setHealthCheck({ day: dayNumber, status: 'error', error: typeof message === 'string' ? message : '健檢失敗，請稍後再試。' });
+    }
+  };
+
+  const closeHealthCheck = () => {
+    healthRequestRef.current++;
+    setHealthCheck(null);
+    setHealthResolutions({});
+    setHealthFocus(null);
+  };
+
+  const handleApplyHealthAction = (issue: HealthCheckIssue, action: HealthCheckAction) => {
+    if (!healthCheck) return;
+    const previousItinerary = itinerary;
+    const previousResolutions = healthResolutions;
+    const previousSignature = healthCheck.signature;
+    const next = applyHealthAction(itinerary, action);
+    setItinerary(next);
+    setHealthResolutions({ ...healthResolutions, [issue.id]: 'applied' });
+    setHealthCheck({ ...healthCheck, signature: daySignature(next, healthCheck.day) });
+    setHealthFocus(null);
+    toast((t) => (
+      <span className="flex items-center gap-3 text-sm">
+        已套用：{action.label}
+        <button
+          className="px-2 py-0.5 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
+          onClick={() => {
+            setItinerary(previousItinerary);
+            setHealthResolutions(previousResolutions);
+            setHealthCheck(current => (current ? { ...current, signature: previousSignature } : current));
+            toast.dismiss(t.id);
+          }}
+        >
+          復原
+        </button>
+      </span>
+    ), { duration: 6000 });
+  };
+
+  const handleIgnoreHealthIssue = (issue: HealthCheckIssue) => {
+    setHealthResolutions(prev => ({ ...prev, [issue.id]: 'ignored' }));
+    setHealthFocus(null);
+  };
+
+  const handleFocusHealthIssue = (issue: HealthCheckIssue) => {
+    setHealthFocus({ issueId: issue.id, itemId: issue.item_ids[0] || null });
+  };
+
+  const openHealthIssuesByItem = (() => {
+    const map: Record<string, HealthCheckIssue[]> = {};
+    if (healthCheck?.status !== 'done' || !healthCheck.result) return map;
+    healthCheck.result.issues
+      .filter(issue => !healthResolutions[issue.id])
+      .forEach(issue => issue.item_ids.forEach(itemId => { (map[itemId] = map[itemId] || []).push(issue); }));
+    return map;
+  })();
+
+  const isHealthCheckStale = !!healthCheck && healthCheck.status === 'done'
+    && healthCheck.signature !== daySignature(itinerary, healthCheck.day);
+
+  // Map overlay for the checked day: numbered stops in time order, route lines, severity rings
+  const healthOverlay = useMemo<HealthOverlay | undefined>(() => {
+    if (!healthCheck || healthCheck.status !== 'done' || !healthCheck.result) return undefined;
+    const toMinutes = (t?: string) => {
+      const m = /^(\d{1,2}):(\d{2})/.exec(t || '');
+      return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+    };
+    const ringBySeverity: Record<string, string> = { error: '#dc2626', warning: '#f59e0b', info: '#1d4ed8' };
+    const severityRank: Record<string, number> = { error: 0, warning: 1, info: 2 };
+    const openIssues = healthCheck.result.issues.filter(issue => !healthResolutions[issue.id]);
+    const backtrackIds = new Set(openIssues.filter(i => i.type === 'backtrack').flatMap(i => i.item_ids));
+
+    const stops = itinerary
+      .filter(item => item.day === healthCheck.day && item.type !== 'accommodation'
+        && !['flight', 'bus', 'train'].includes(item.type) && toMinutes(item.time) !== null)
+      .map(item => ({ item, coords: item.location?.coordinates || item.place?.coordinates }))
+      .filter(({ coords }) => coords && typeof coords.lat === 'number' && typeof coords.lng === 'number')
+      .sort((a, b) => (toMinutes(a.item.time) as number) - (toMinutes(b.item.time) as number));
+
+    const segments = stops.slice(1).map(({ item, coords }, index) => {
+      const prev = stops[index];
+      const travel = healthCheck.result!.travel.find(t => t.from_item_id === prev.item.id && t.to_item_id === item.id);
+      const gap = (toMinutes(item.time) as number) - ((toMinutes(prev.item.time) as number) + (prev.item.duration || 0));
+      const tooTight = !!travel && travel.minutes > gap;
+      const zigzag = backtrackIds.has(item.id) || backtrackIds.has(prev.item.id);
+      return {
+        from: { lat: prev.coords!.lat, lng: prev.coords!.lng },
+        to: { lat: coords!.lat, lng: coords!.lng },
+        color: tooTight ? '#dc2626' : zigzag ? '#f59e0b' : '#3b82f6',
+        dashed: !tooTight && zigzag,
+      };
+    });
+
+    return {
+      fitKey: `${healthCheck.day}-${healthCheck.result.date}`,
+      stops: stops.map(({ item, coords }, index) => {
+        const worst = openIssues
+          .filter(issue => issue.item_ids.includes(item.id))
+          .sort((a, b) => severityRank[a.severity] - severityRank[b.severity])[0];
+        return {
+          id: item.id,
+          position: { lat: coords!.lat, lng: coords!.lng },
+          label: String(index + 1),
+          title: `${index + 1}. ${item.title}${worst ? `（${worst.badge}）` : ''}`,
+          ringColor: worst ? ringBySeverity[worst.severity] : undefined,
+          highlighted: healthFocus?.itemId === item.id,
+        };
+      }),
+      segments,
+      onStopClick: (itemId: string) => {
+        const issue = openIssues.find(i => i.item_ids.includes(itemId));
+        setHealthFocus({ issueId: issue?.id || '', itemId });
+      },
+    };
+  }, [healthCheck, healthResolutions, healthFocus, itinerary]);
 
   const handleUpdateDayNotes = async (day: number, notes: string) => {
     if (!tripData || !id) return;
@@ -2231,8 +2385,28 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 )}
               </h2>
               
-              {/* Search Places and Selected Places - responsive layout */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4">
+              {/* AI health check panel - temporarily takes the place of the search area; the map stays below */}
+              {healthCheck && (
+                <div className="mb-4">
+                  <TripHealthCheckPanel
+                    day={healthCheck.day}
+                    status={healthCheck.status}
+                    result={healthCheck.result}
+                    error={healthCheck.error}
+                    resolutions={healthResolutions}
+                    isStale={isHealthCheckStale}
+                    focusedIssueId={healthFocus?.issueId}
+                    onApply={handleApplyHealthAction}
+                    onIgnore={handleIgnoreHealthIssue}
+                    onFocus={handleFocusHealthIssue}
+                    onRerun={() => runHealthCheck(healthCheck.day)}
+                    onClose={closeHealthCheck}
+                  />
+                </div>
+              )}
+
+              {/* Search Places and Selected Places - responsive layout (kept mounted while the health check panel is open) */}
+              <div className={healthCheck ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
                 {/* Search Places - left side */}
                 <div>
                   <h3 className="text-md font-medium text-gray-800 mb-3 text-left">Search Places</h3>
@@ -2280,6 +2454,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 onPlaceSelect={handleMapPlaceSelect}
                 markers={getMapMarkers()}
                 className={`w-full h-96 rounded-lg ${!isMapReady ? 'opacity-50' : ''}`}
+                healthOverlay={healthOverlay}
               />
               
               {/* Map Legend */}
@@ -2302,6 +2477,18 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                     <div className="w-3 h-3 rounded-full bg-red-500 mr-2"></div>
                     <span className="text-gray-600">Search Results</span>
                   </div>
+                  {healthOverlay && (
+                    <>
+                      <div className="flex items-center">
+                        <div className="w-3 h-3 rounded-full bg-blue-500 mr-2 ring-2 ring-amber-400"></div>
+                        <span className="text-gray-600">健檢發現問題</span>
+                      </div>
+                      <div className="flex items-center">
+                        <div className="w-4 border-t-2 border-dashed border-amber-500 mr-2"></div>
+                        <span className="text-gray-600">繞路路段</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
               
@@ -2425,6 +2612,13 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                         })()}
                         onUpdateDayNotes={handleUpdateDayNotes}
                         // onAddFlight removed - using top-level Add Flight button instead
+                        onHealthCheck={() => runHealthCheck(day.dayNumber)}
+                        healthCheckLoading={healthCheck?.day === day.dayNumber && healthCheck.status === 'loading'}
+                        healthCheckDone={healthCheck?.day === day.dayNumber && healthCheck.status === 'done'}
+                        healthIssuesByItem={healthCheck?.day === day.dayNumber ? openHealthIssuesByItem : undefined}
+                        travelSegments={healthCheck?.day === day.dayNumber ? healthCheck.result?.travel : undefined}
+                        focusedItemId={healthCheck?.day === day.dayNumber ? healthFocus?.itemId : null}
+                        onFocusIssue={handleFocusHealthIssue}
                       />
                     );
                   })

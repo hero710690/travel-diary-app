@@ -14,13 +14,36 @@ interface MapProps {
     markerType?: 'activity' | 'hotel' | 'flight' | 'default';
   }>;
   className?: string;
+  healthOverlay?: HealthOverlay;
 }
 
-const MapComponent: React.FC<MapProps> = ({ center, zoom, onPlaceSelect, markers = [], className }) => {
+// Numbered stops and route lines drawn on top of the regular markers while a day health check is open
+export interface HealthOverlay {
+  stops: Array<{
+    id: string;
+    position: { lat: number; lng: number };
+    label: string;
+    title: string;
+    ringColor?: string;   // severity color of the item's open issue
+    highlighted?: boolean;
+  }>;
+  segments: Array<{
+    from: { lat: number; lng: number };
+    to: { lat: number; lng: number };
+    color: string;
+    dashed?: boolean;
+  }>;
+  fitKey: string;         // when it changes, the map zooms to fit the stops
+  onStopClick?: (id: string) => void;
+}
+
+const MapComponent: React.FC<MapProps> = ({ center, zoom, onPlaceSelect, markers = [], className, healthOverlay }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<google.maps.Map>();
   const [service, setService] = useState<google.maps.places.PlacesService>();
   const [mapMarkers, setMapMarkers] = useState<google.maps.Marker[]>([]);
+  const overlayObjects = useRef<Array<google.maps.Marker | google.maps.Polyline>>([]);
+  const lastFitKey = useRef<string | null>(null);
 
   // Function to find airport location by airport code
   const findAirportLocation = async (airportCode: string, placesService: google.maps.places.PlacesService): Promise<google.maps.LatLng | null> => {
@@ -339,6 +362,70 @@ const MapComponent: React.FC<MapProps> = ({ center, zoom, onPlaceSelect, markers
       processMarkers();
     }
   }, [map, markers]);
+
+  // Health check overlay: separate from the regular markers so those keep working exactly as before
+  useEffect(() => {
+    if (!map) return;
+    overlayObjects.current.forEach(obj => obj.setMap(null));
+    overlayObjects.current = [];
+    if (!healthOverlay) {
+      lastFitKey.current = null;
+      return;
+    }
+
+    healthOverlay.segments.forEach(segment => {
+      const line = new google.maps.Polyline({
+        map,
+        path: [segment.from, segment.to],
+        geodesic: true,
+        strokeColor: segment.color,
+        strokeOpacity: segment.dashed ? 0 : 0.85,
+        strokeWeight: 4,
+        zIndex: 900,
+        icons: segment.dashed
+          ? [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, strokeColor: segment.color, scale: 3 }, offset: '0', repeat: '14px' }]
+          : undefined,
+      });
+      overlayObjects.current.push(line);
+    });
+
+    healthOverlay.stops.forEach(stop => {
+      const marker = new google.maps.Marker({
+        map,
+        position: stop.position,
+        title: stop.title,
+        zIndex: stop.highlighted ? 1100 : 1000,
+        label: { text: stop.label, color: '#ffffff', fontSize: '12px', fontWeight: '700' },
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: stop.highlighted ? 15 : 12,
+          fillColor: '#3b82f6',
+          fillOpacity: 1,
+          strokeColor: stop.highlighted ? '#93c5fd' : stop.ringColor || '#ffffff',
+          strokeWeight: stop.ringColor || stop.highlighted ? 4 : 2,
+        },
+      });
+      if (healthOverlay.onStopClick) {
+        marker.addListener('click', () => healthOverlay.onStopClick?.(stop.id));
+      }
+      overlayObjects.current.push(marker);
+    });
+
+    if (healthOverlay.fitKey !== lastFitKey.current && healthOverlay.stops.length > 0) {
+      lastFitKey.current = healthOverlay.fitKey;
+      if (healthOverlay.stops.length === 1) {
+        map.setCenter(healthOverlay.stops[0].position);
+      } else {
+        const bounds = new google.maps.LatLngBounds();
+        healthOverlay.stops.forEach(stop => bounds.extend(stop.position));
+        map.fitBounds(bounds, 48);
+      }
+    }
+  }, [map, healthOverlay]);
+
+  useEffect(() => () => {
+    overlayObjects.current.forEach(obj => obj.setMap(null));
+  }, []);
 
   return <div ref={ref} className={className} />;
 };
