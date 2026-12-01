@@ -123,6 +123,8 @@ export const buildSheetDays = (trip: any): SheetDay[] => {
     notes: (trip?.dayNotes || []).find((d: any) => d.day === i + 1)?.notes || undefined,
   }));
 
+  const hotelDays: Array<{ day: number; name: string }> = [];
+  const hotelNames = new Map<string, string>();
   (trip?.itinerary || []).forEach((raw: any, index: number) => {
     if (!raw) return;
     let dayNumber = typeof raw.day === 'number' && raw.day > 0 ? raw.day : 1;
@@ -141,9 +143,12 @@ export const buildSheetDays = (trip: any): SheetDay[] => {
     const base = { key: `${dayNumber}-${index}`, time, title, address, placeId, notes: raw.notes || undefined };
 
     if (raw.hotelInfo || raw.type === 'accommodation') {
+      const name = raw.hotelInfo?.name || title;
       if (!day.hotels.some((h) => h.title === title)) {
         day.hotels.push({ ...base, kind: 'hotel', mapsUrl: mapsUrl(title, address, placeId) });
+        hotelNames.set(base.key, name);
       }
+      hotelDays.push({ day: dayNumber, name });
       return;
     }
 
@@ -161,6 +166,16 @@ export const buildSheetDays = (trip: any): SheetDay[] => {
       endTime: startMin !== null && duration ? toHHMM(startMin + duration) : undefined,
       durationText: duration ? `停留 ${formatStay(duration)}` : undefined,
       mapsUrl: mapsUrl(title, address, placeId),
+    });
+  });
+
+  // A hotel is tonight's when it shows up again on a later day, or it's the check-in day.
+  // The same hotel on its last day, after earlier nights there, is the check-out.
+  days.forEach((day) => {
+    day.hotels = day.hotels.filter((h) => {
+      const name = hotelNames.get(h.key) || h.title;
+      return hotelDays.some((o) => o.name === name && o.day > day.dayNumber)
+        || !hotelDays.some((o) => o.name === name && o.day < day.dayNumber);
     });
   });
 

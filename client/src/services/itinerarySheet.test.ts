@@ -44,6 +44,16 @@ describe('buildSheetDays', () => {
   });
 });
 
+it('shows only tonight\'s hotel, not the one checked out of that day', () => {
+  const hotel = (day: number, name: string, time: string) =>
+    ({ day, type: 'accommodation', start_time: time, custom_title: name, hotelInfo: { name } });
+  const days = buildSheetDays({
+    start_date: '2027-04-01', end_date: '2027-04-04',
+    itinerary: [hotel(1, 'A', '15:00'), hotel(2, 'A', '15:00'), hotel(3, 'A', '10:00'), hotel(3, 'B', '15:00'), hotel(4, 'B', '10:00')],
+  });
+  expect(days.map((d) => d.hotels.map((h) => h.title))).toEqual([['A'], ['A'], ['B'], []]);
+});
+
 it('formats stays', () => {
   expect(formatStay(45)).toBe('45 分鐘');
   expect(formatStay(120)).toBe('2 小時');
