@@ -23,6 +23,7 @@ FEATURE_COST = {
     "health_check": 3,
     "rain_plan": 3,
     "gap_suggestions": 1,
+    "day_route": 1,       # Google travel times only, no Gemini
     "trip_check": 3,   # minimum; the whole-trip check passes its own cost (2 per day, max 15)
 }
 # Daily points per tier; None = unlimited. Unknown tiers get the free budget.

@@ -32,6 +32,7 @@ export interface HealthOverlay {
     to: { lat: number; lng: number };
     color: string;
     dashed?: boolean;
+    path?: Array<{ lat: number; lng: number }>;  // along roads/rails; straight from→to when missing
   }>;
   fitKey: string;         // when it changes, the map zooms to fit the stops
   onStopClick?: (id: string) => void;
@@ -376,7 +377,7 @@ const MapComponent: React.FC<MapProps> = ({ center, zoom, onPlaceSelect, markers
     healthOverlay.segments.forEach(segment => {
       const line = new google.maps.Polyline({
         map,
-        path: [segment.from, segment.to],
+        path: segment.path && segment.path.length > 1 ? segment.path : [segment.from, segment.to],
         geodesic: true,
         strokeColor: segment.color,
         strokeOpacity: segment.dashed ? 0 : 0.85,

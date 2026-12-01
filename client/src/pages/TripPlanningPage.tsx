@@ -22,6 +22,8 @@ import ShareModal from '../components/ShareModal';
 import TripHealthCheckPanel, { IssueResolution } from '../components/TripHealthCheckPanel';
 import GapSuggestionPanel from '../components/GapSuggestionPanel';
 import RainPlanPanel from '../components/RainPlanPanel';
+import DayRoutePanel, { RouteView } from '../components/DayRoutePanel';
+import { dayRouteService, DayRouteResult, decodePolyline } from '../services/dayRoute';
 import TripCheckPanel from '../components/TripCheckPanel';
 import { tripCheckService, tripSignature, TripCheckResult, TripIssue } from '../services/tripCheck';
 import {
@@ -594,6 +596,17 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
   const [tripResolutions, setTripResolutions] = useState<Record<string, IssueResolution>>({});
   const [tripFocus, setTripFocus] = useState<{ issueId: string; day: number | null; itemId: string | null } | null>(null);
   const tripRequestRef = useRef(0);
+  // Suggested route for one day (建議路徑) - same Map View card slot
+  const [dayRoute, setDayRoute] = useState<{
+    day: number;
+    status: 'loading' | 'done' | 'error';
+    result?: DayRouteResult;
+    error?: string;
+    signature?: string;
+    applied?: boolean;
+  } | null>(null);
+  const [routeView, setRouteView] = useState<RouteView>('suggested');
+  const routeRequestRef = useRef(0);
 
   // Get visible days based on timeline selection
   const getVisibleDays = () => {
@@ -1270,6 +1283,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     closeGapPanel();
     closeRainPlan();
     closeTripCheck();
+    closeDayRoute();
     const requestId = ++healthRequestRef.current;
     const dayItems = itinerary.filter(item => item.day === dayNumber);
     setHealthCheck({ day: dayNumber, status: 'loading' });
@@ -1430,6 +1444,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     if (healthCheck) closeHealthCheck();
     if (rainPlan) closeRainPlan();
     if (tripCheck) closeTripCheck();
+    if (dayRoute) closeDayRoute();
     setGapAddedPlaceIds([]);
     setGapFocusPlaceId(null);
     runGapSuggestions(gap, 'all');
@@ -1538,6 +1553,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     if (healthCheck) closeHealthCheck();
     if (gapPanel) closeGapPanel();
     if (tripCheck) closeTripCheck();
+    if (dayRoute) closeDayRoute();
     const requestId = ++rainRequestRef.current;
     setRainPlan({ day: dayNumber, status: 'loading' });
     setRainSwapped({});
@@ -1633,12 +1649,101 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     };
   }, [rainPlan, rainSwapped, rainFocusItemId, itinerary]);
 
+  // ---- Suggested route for one day ----
+  const runDayRoute = async (dayNumber: number, lockedItemIds?: string[]) => {
+    if (!id) return;
+    if (healthCheck) closeHealthCheck();
+    if (gapPanel) closeGapPanel();
+    if (rainPlan) closeRainPlan();
+    if (tripCheck) closeTripCheck();
+    const requestId = ++routeRequestRef.current;
+    setDayRoute({ day: dayNumber, status: 'loading' });
+    setRouteView('suggested');
+    try {
+      const result = await dayRouteService.plan(id, dayNumber, itinerary, lockedItemIds);
+      if (requestId !== routeRequestRef.current) return; // a newer request was started
+      setDayRoute({ day: dayNumber, status: 'done', result, signature: daySignature(itinerary, dayNumber) });
+    } catch (error: any) {
+      if (requestId !== routeRequestRef.current) return;
+      const message = error?.code === 'ECONNABORTED'
+        ? '產生逾時，請稍後再試。'
+        : error?.response?.data?.detail || '建議路徑產生失敗，請稍後再試。';
+      setDayRoute({ day: dayNumber, status: 'error', error: typeof message === 'string' ? message : '建議路徑產生失敗，請稍後再試。' });
+    }
+  };
+
+  const closeDayRoute = () => {
+    routeRequestRef.current++;
+    setDayRoute(null);
+  };
+
+  const handleApplyDayRoute = () => {
+    if (!dayRoute?.result?.suggested) return;
+    const previousItinerary = itinerary;
+    const previous = dayRoute;
+    const next = applyHealthAction(itinerary, { label: '套用建議順序', kind: 'reorder', payload: { times: dayRoute.result.times }, primary: true });
+    setItinerary(next);
+    setDayRoute({ ...dayRoute, applied: true, signature: daySignature(next, dayRoute.day) });
+    toast((t) => (
+      <span className="flex items-center gap-3 text-sm">
+        已套用 Day {previous.day} 的建議順序
+        <button
+          className="px-2 py-0.5 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
+          onClick={() => {
+            setItinerary(previousItinerary);
+            setDayRoute(current => (current ? { ...current, applied: false, signature: previous.signature } : current));
+            toast.dismiss(t.id);
+          }}
+        >
+          復原
+        </button>
+      </span>
+    ), { duration: 6000 });
+  };
+
+  const isDayRouteStale = !!dayRoute && dayRoute.status === 'done'
+    && dayRoute.signature !== daySignature(itinerary, dayRoute.day);
+
+  // Map overlay: the day's stops numbered in the shown order, hotels, and the route along roads where known
+  const routeOverlay = useMemo<HealthOverlay | undefined>(() => {
+    const result = dayRoute?.status === 'done' ? dayRoute.result : undefined;
+    if (!result) return undefined;
+    const plan = routeView === 'suggested' && result.suggested ? result.suggested : result.current;
+    const where: Record<string, { lat: number; lng: number }> = {};
+    const stops: HealthOverlay['stops'] = [];
+    [result.start_point, result.end_point].forEach((h) => {
+      if (h && !where[h.id]) {
+        where[h.id] = { lat: h.lat, lng: h.lng };
+        stops.push({ id: h.id, position: where[h.id], label: 'H', title: h.title, ringColor: '#9333ea' });
+      }
+    });
+    let n = 0;
+    plan.stops.forEach((s) => {
+      if (s.lat == null || s.lng == null) return;
+      n += 1;
+      where[s.item_id] = { lat: s.lat, lng: s.lng };
+      stops.push({ id: s.item_id, position: where[s.item_id], label: String(n), title: `${n}. ${s.time} ${s.title}` });
+    });
+    const suggestedView = plan === result.suggested;
+    const segments: HealthOverlay['segments'] = plan.legs
+      .filter((leg) => where[leg.from_id] && where[leg.to_id])
+      .map((leg) => ({
+        from: where[leg.from_id],
+        to: where[leg.to_id],
+        color: suggestedView ? '#2563eb' : '#6b7280',
+        dashed: !leg.polyline,
+        path: leg.polyline ? decodePolyline(leg.polyline) : undefined,
+      }));
+    return { fitKey: `route-${result.day}-${routeView}-${plan.stops.map(s => s.item_id).join(',')}`, stops, segments };
+  }, [dayRoute, routeView]);
+
   // ---- Whole-trip check (by city) ----
   const runTripCheck = async () => {
     if (!id) return;
     if (healthCheck) closeHealthCheck();
     if (gapPanel) closeGapPanel();
     if (rainPlan) closeRainPlan();
+    if (dayRoute) closeDayRoute();
     const requestId = ++tripRequestRef.current;
     setTripCheck({ status: 'loading' });
     setTripResolutions({});
@@ -2882,8 +2987,28 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 </div>
               )}
 
+              {/* Suggested route panel - same slot as the other AI panels */}
+              {dayRoute && !healthCheck && !gapPanel && !rainPlan && !tripCheck && (
+                <div className="mb-4">
+                  <DayRoutePanel
+                    key={`${dayRoute.day}-${dayRoute.result?.locked_item_ids.join(',') || ''}`}
+                    day={dayRoute.day}
+                    status={dayRoute.status}
+                    result={dayRoute.result}
+                    error={dayRoute.error}
+                    isStale={isDayRouteStale}
+                    applied={!!dayRoute.applied}
+                    view={routeView}
+                    onViewChange={setRouteView}
+                    onApply={handleApplyDayRoute}
+                    onRerun={(locked) => runDayRoute(dayRoute.day, locked ?? dayRoute.result?.locked_item_ids)}
+                    onClose={closeDayRoute}
+                  />
+                </div>
+              )}
+
               {/* Search Places and Selected Places - responsive layout (kept mounted while an AI panel is open) */}
-              <div className={healthCheck || gapPanel || rainPlan || tripCheck ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
+              <div className={healthCheck || gapPanel || rainPlan || tripCheck || dayRoute ? 'hidden' : 'grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-4'}>
                 {/* Search Places - left side */}
                 <div>
                   <h3 className="text-md font-medium text-gray-800 mb-3 text-left">Search Places</h3>
@@ -2931,7 +3056,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                 onPlaceSelect={handleMapPlaceSelect}
                 markers={getMapMarkers()}
                 className={`w-full h-96 rounded-lg ${!isMapReady ? 'opacity-50' : ''}`}
-                healthOverlay={healthOverlay || gapOverlay || rainOverlay || tripOverlay}
+                healthOverlay={healthOverlay || gapOverlay || rainOverlay || tripOverlay || routeOverlay}
               />
               
               {/* Map Legend */}
@@ -2963,6 +3088,18 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                       <div className="flex items-center">
                         <div className="w-4 border-t-2 border-dashed border-amber-500 mr-2"></div>
                         <span className="text-gray-600">繞路路段</span>
+                      </div>
+                    </>
+                  )}
+                  {routeOverlay && !healthOverlay && !gapOverlay && !rainOverlay && !tripOverlay && (
+                    <>
+                      <div className="flex items-center">
+                        <div className="w-3 h-3 rounded-full bg-blue-500 mr-2 ring-2 ring-purple-500"></div>
+                        <span className="text-gray-600">H 住宿</span>
+                      </div>
+                      <div className="flex items-center">
+                        <div className="w-4 border-t-2 border-blue-600 mr-2"></div>
+                        <span className="text-gray-600">建議路線（虛線為估計）</span>
                       </div>
                     </>
                   )}
@@ -3137,6 +3274,8 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                         activeGapKey={gapPanel?.gap.day === day.dayNumber ? gapPanel.gap.key : null}
                         onRainPlan={isSharedMode ? undefined : () => runRainPlan(day.dayNumber)}
                         rainPlanLoading={rainPlan?.day === day.dayNumber && rainPlan.status === 'loading'}
+                        onDayRoute={isSharedMode ? undefined : () => runDayRoute(day.dayNumber)}
+                        dayRouteLoading={dayRoute?.day === day.dayNumber && dayRoute.status === 'loading'}
                       />
                     );
                   })

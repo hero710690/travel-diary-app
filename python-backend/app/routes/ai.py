@@ -5,12 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from ..models.gap_suggestion import GapSuggestionRequest, GapSuggestionResponse
 from ..models.health_check import HealthCheckRequest, HealthCheckResponse
 from ..models.rain_plan import RainPlanRequest, RainPlanResponse
+from ..models.route_plan import DayRouteRequest, DayRouteResponse
 from ..models.trip_check import TripCheckRequest, TripCheckResponse
 from ..models.user import User
 from ..services.ai_quota_service import AiQuota
 from ..services.gap_suggestion_service import run_gap_suggestions
 from ..services.health_check_service import run_health_check
 from ..services.rain_plan_service import run_rain_plan
+from ..services.route_plan_service import run_day_route
 from ..services.trip_check_service import run_trip_check, trip_check_cost
 from ..services.service_factory import get_trip_service
 from .auth import get_current_user
@@ -97,3 +99,15 @@ async def trip_check(
     async with AiQuota(current_user, "trip_check", cost=trip_check_cost(request)):
         return await run_trip_check(request, start_date=trip.start_date, trip_days=trip_days,
                                     destination=trip.destination)
+
+
+@router.post("/{trip_id}/ai/day-route", response_model=DayRouteResponse)
+async def day_route(
+    trip_id: str,
+    request: DayRouteRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Suggest a shorter visiting order for one day (real travel times, opening hours, fixed items kept). Nothing is stored."""
+    trip, _ = await _load_trip_day(trip_id, request.day, current_user)
+    async with AiQuota(current_user, "day_route"):
+        return await run_day_route(request, start_date=trip.start_date)

@@ -332,6 +332,19 @@ The Lambda handler supports the following endpoints:
 
 ## 🚀 Recent Updates
 
+### **2026-12-01 - Suggested route for one day (建議路徑)** 🆕 **NEW**
+- **Entry point**: "建議路徑" button in each Day header on the Trip Planning page
+- **How**: real travel times between every pair of stops (Google Route Matrix: walk if short, else transit; Japan estimated from driving), opening hours from Places; every visiting order (local search above 8 movable stops) is scheduled as early as possible and scored on travel time, idle/waiting time, being late for fixed items, visiting outside opening hours, and finishing later than planned
+- **Fixed points**: starts at last night's hotel and ends at tonight's; transport always keeps its time (45 min buffer before, 2 h before flights); meals are locked by default; any stop can be locked/unlocked with the lock icon and re-run. Unlocked restaurants stay in lunch (11:00–13:30) / dinner (17:30–20:30) windows
+- **Result**: travel time before → after, current vs suggested order (with the route drawn along roads where Google has it), "套用建議順序" with undo; "Save Itinerary" still required. No Gemini; quota 1 point
+- **API**: `POST /api/v1/trips/{trip_id}/ai/day-route`. **Tests**: `python-backend/tests/test_day_route.py`, `client/src/services/dayRoute.test.ts`
+
+### **2026-12-01 - Collaborator invitations fixed** 🔧🔒
+- The invite dialog called a missing endpoint ("Failed to invite collaborator"); it now creates links with `POST /trips/{id}/invite-link`, which only the owner or an admin collaborator may call (it had no permission check)
+- Email invites work only for that account and once; link invites work for anyone until they expire. `/invite/{token}` opens the invitation page (login/sign-up, then joins)
+- Accepted editors/admins can save the itinerary and wishlist (not trip settings); viewers can only view
+- Hosting: app pages are revalidated on every load (`no-cache`), so a deploy shows up immediately; `/static` files are cached for a year
+
 ### **2026-11-30 - Whole-trip health check by city (整趟健檢)** 🆕 **NEW**
 Check the whole itinerary at once, grouped by city.
 - **Entry point**: "整趟健檢（依城市）" button next to the Daily Itinerary title

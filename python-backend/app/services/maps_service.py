@@ -253,7 +253,7 @@ async def search_nearby(center: LatLng, radius_m: int, included_types: List[str]
 
 
 async def _matrix_minutes(origin: LatLng, dest: LatLng, mode: str, client: httpx.AsyncClient) -> Optional[int]:
-    key = ("route", round(origin[0], 4), round(origin[1], 4), round(dest[0], 4), round(dest[1], 4), mode)
+    key = _route_key(origin, dest, mode)
     found, cached = _cache_get(key)
     if found:
         return cached
@@ -280,6 +280,27 @@ async def _matrix_minutes(origin: LatLng, dest: LatLng, mode: str, client: httpx
     return minutes
 
 
+def _pick_travel(walk: Optional[int], transit: Optional[int]) -> Optional[Travel]:
+    """Walk if short, else the faster of transit and a not-too-long walk. None = needs the driving fallback."""
+    if walk is not None and walk <= 20:
+        return Travel(walk, "walk", False)
+    candidates = []
+    if transit is not None:
+        candidates.append(Travel(transit, "transit", False))
+    if walk is not None and walk <= 30:
+        candidates.append(Travel(walk, "walk", False))
+    return min(candidates, key=lambda t: t.minutes) if candidates else None
+
+
+def _drive_fallback(drive: Optional[int], walk: Optional[int]) -> Optional[Travel]:
+    # No transit data (Google has none for Japan via API): estimate from driving time
+    if drive is not None:
+        return Travel(minutes=round(drive * 1.2 + 8), mode="transit", estimated=True)
+    if walk is not None:
+        return Travel(walk, "walk", False)
+    return None
+
+
 async def get_travel(origin: LatLng, dest: LatLng, client: httpx.AsyncClient) -> Optional[Travel]:
     """Realistic travel time between two points for a tourist: walk if short, else public transport."""
     if haversine_km(origin, dest) < 0.05:
@@ -288,19 +309,121 @@ async def get_travel(origin: LatLng, dest: LatLng, client: httpx.AsyncClient) ->
         _matrix_minutes(origin, dest, "WALK", client),
         _matrix_minutes(origin, dest, "TRANSIT", client),
     )
-    if walk is not None and walk <= 20:
-        return Travel(walk, "walk", False)
-    candidates = []
-    if transit is not None:
-        candidates.append(Travel(transit, "transit", False))
-    if walk is not None and walk <= 30:
-        candidates.append(Travel(walk, "walk", False))
-    if candidates:
-        return min(candidates, key=lambda t: t.minutes)
-    # No transit data (Google has none for Japan via API): estimate from driving time
-    drive = await _matrix_minutes(origin, dest, "DRIVE", client)
-    if drive is not None:
-        return Travel(minutes=round(drive * 1.2 + 8), mode="transit", estimated=True)
-    if walk is not None:
-        return Travel(walk, "walk", False)
-    return None
+    picked = _pick_travel(walk, transit)
+    if picked:
+        return picked
+    return _drive_fallback(await _matrix_minutes(origin, dest, "DRIVE", client), walk)
+
+
+def _route_key(origin: LatLng, dest: LatLng, mode: str) -> tuple:
+    return ("route", round(origin[0], 4), round(origin[1], 4), round(dest[0], 4), round(dest[1], 4), mode)
+
+
+async def _matrix_row(origin: LatLng, dests: List[LatLng], mode: str, client: httpx.AsyncClient) -> List[Optional[int]]:
+    """Minutes from one origin to several destinations in one Route Matrix call (shares the per-pair cache)."""
+    out: List[Optional[int]] = [None] * len(dests)
+    missing = []
+    for k, d in enumerate(dests):
+        found, cached = _cache_get(_route_key(origin, d, mode))
+        if found:
+            out[k] = cached
+        else:
+            missing.append(k)
+    if not missing:
+        return out
+
+    def waypoint(p: LatLng) -> Dict[str, Any]:
+        return {"waypoint": {"location": {"latLng": {"latitude": p[0], "longitude": p[1]}}}}
+
+    try:
+        resp = await client.post(
+            ROUTE_MATRIX_URL,
+            json={"origins": [waypoint(origin)], "destinations": [waypoint(dests[k]) for k in missing], "travelMode": mode},
+            headers={**await _auth.headers(), "X-Goog-FieldMask": "destinationIndex,duration,condition"},
+        )
+    except httpx.HTTPError:
+        return out
+    if resp.status_code != 200:
+        return out
+    got: Dict[int, Optional[int]] = {}
+    for element in resp.json() if isinstance(resp.json(), list) else []:
+        idx = element.get("destinationIndex", 0)
+        minutes = None
+        if element.get("condition") == "ROUTE_EXISTS" and str(element.get("duration", "")).endswith("s"):
+            minutes = max(1, math.ceil(int(element["duration"][:-1]) / 60))
+        got[idx] = minutes
+    for pos, k in enumerate(missing):
+        if pos in got:
+            out[k] = got[pos]
+            _cache_set(_route_key(origin, dests[k], mode), got[pos])
+    return out
+
+
+async def get_travel_matrix(points: List[LatLng], client: httpx.AsyncClient) -> Dict[Tuple[int, int], Travel]:
+    """Travel between every pair of points, same rules as get_travel. Treated as symmetric to halve the cost:
+    one Route Matrix row per origin covers only the points after it."""
+    n = len(points)
+    pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+    result: Dict[Tuple[int, int], Travel] = {}
+    far = [(i, j) for i, j in pairs if haversine_km(points[i], points[j]) >= 0.05]
+    for i, j in pairs:
+        if (i, j) not in far:
+            result[(i, j)] = Travel(1, "walk", False)
+
+    async def rows(mode: str, wanted: List[Tuple[int, int]]) -> Dict[Tuple[int, int], Optional[int]]:
+        by_origin: Dict[int, List[int]] = {}
+        for i, j in wanted:
+            by_origin.setdefault(i, []).append(j)
+        origins = sorted(by_origin)
+        answers = await asyncio.gather(*(_matrix_row(points[i], [points[j] for j in by_origin[i]], mode, client)
+                                         for i in origins))
+        return {(i, j): m for i, ans in zip(origins, answers) for j, m in zip(by_origin[i], ans)}
+
+    walk = await rows("WALK", far)
+    transit = await rows("TRANSIT", [p for p in far if walk.get(p) is None or walk[p] > 20])
+    need_drive = []
+    for p in far:
+        picked = _pick_travel(walk.get(p), transit.get(p))
+        if picked:
+            result[p] = picked
+        else:
+            need_drive.append(p)
+    drive = await rows("DRIVE", need_drive) if need_drive else {}
+    for p in need_drive:
+        travel = _drive_fallback(drive.get(p), walk.get(p))
+        if travel:
+            result[p] = travel
+    return {**result, **{(j, i): t for (i, j), t in result.items()}}
+
+
+ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
+_POLYLINE_MODE = {"walk": "WALK", "transit": "TRANSIT", "drive": "DRIVE"}
+
+
+async def get_route_polyline(origin: LatLng, dest: LatLng, mode: str, client: httpx.AsyncClient) -> Optional[str]:
+    """Encoded polyline of the route along roads/rails for drawing on the map; None if Google has no route."""
+    gmode = _POLYLINE_MODE.get(mode)
+    if not gmode:
+        return None
+    key = ("polyline",) + _route_key(origin, dest, gmode)[1:]
+    found, cached = _cache_get(key)
+    if found:
+        return cached
+
+    def loc(p: LatLng) -> Dict[str, Any]:
+        return {"location": {"latLng": {"latitude": p[0], "longitude": p[1]}}}
+
+    try:
+        resp = await client.post(
+            ROUTES_URL,
+            json={"origin": loc(origin), "destination": loc(dest), "travelMode": gmode},
+            headers={**await _auth.headers(), "X-Goog-FieldMask": "routes.polyline.encodedPolyline"},
+        )
+    except httpx.HTTPError:
+        return None
+    if resp.status_code != 200:
+        return None
+    routes = resp.json().get("routes") or []
+    line = (routes[0].get("polyline") or {}).get("encodedPolyline") if routes else None
+    _cache_set(key, line)
+    return line

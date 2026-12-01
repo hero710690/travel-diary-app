@@ -37,6 +37,19 @@
 - **DashboardPage.tsx** - User dashboard
 - **AuthContext.tsx** - Authentication state
 
+### 🆕 **NEW COMPONENTS** - Suggested Route for One Day (2026-12-01)
+- **DayRoutePanel.tsx** - travel time before → after, current/suggested order toggle, stops with travel legs, lock/unlock per stop and re-run, apply with undo; shown in the Map View card
+- **dayRoute.ts** - API call, `dayRoutePoints` (last night's / tonight's hotel), `decodePolyline`, `formatMinutes`
+- **ItineraryDay.tsx** (updated) - "建議路徑" button (optional `onDayRoute` / `dayRouteLoading` props)
+- **GoogleMap.tsx** (updated) - overlay segments accept an optional `path` (route along roads)
+- **TripPlanningPage.tsx** (updated) - day route state, apply via the `reorder` action, map overlay (numbered stops, H for hotels)
+- Backend: `services/route_plan_service.py`, `models/route_plan.py`, `maps_service.get_travel_matrix` (one Route Matrix row per origin, symmetric) and `get_route_polyline` (Routes computeRoutes)
+
+### 🔧 **FIXED** - Collaborator invitations (2026-12-01)
+- **InvitationModal.tsx** - creates links through `invitationService.createInvitationLink`; email invites note that no email is sent
+- **InvitationPage.tsx** - now routed at `/invite/:token` (also accepts the old `/invite/accept?token=`)
+- **invitationService.ts** - accept URL fixed; sign-up through an invite registers normally, then accepts
+
 ### 🆕 **NEW COMPONENTS** - Whole-trip Check by City (2026-11-30)
 - **TripCheckPanel.tsx** - city sections (collapsible, severity counts), connections section, handled list
 - **TripHealthCheckPanel.tsx** (updated) - issue card extracted as exported `IssueCard` (shared with TripCheckPanel); same look

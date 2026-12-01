@@ -13,6 +13,7 @@ import TrainForm from './TrainForm'; // Added for train support
 import toast from 'react-hot-toast';
 import {
   CloudIcon,
+  MapIcon,
   PlusIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -58,6 +59,8 @@ interface ItineraryDayProps {
   // AI rain plan (optional)
   onRainPlan?: () => void;
   rainPlanLoading?: boolean;
+  onDayRoute?: () => void;
+  dayRouteLoading?: boolean;
 }
 
 const ItineraryDay: React.FC<ItineraryDayProps> = ({ 
@@ -83,7 +86,9 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
   onSuggestGap,
   activeGapKey,
   onRainPlan,
-  rainPlanLoading
+  rainPlanLoading,
+  onDayRoute,
+  dayRouteLoading
 }) => {
   // Form states for editing existing transportation items
   const [showFlightForm, setShowFlightForm] = useState(false);
@@ -449,6 +454,16 @@ const ItineraryDay: React.FC<ItineraryDayProps> = ({
             >
               <CloudIcon className="h-4 w-4 mr-1" />
               {rainPlanLoading ? '準備中…' : '雨天備案'}
+            </button>
+          )}
+          {onDayRoute && items.length > 1 && (
+            <button
+              onClick={onDayRoute}
+              disabled={dayRouteLoading}
+              className="inline-flex items-center px-2.5 py-1 border border-blue-600 text-blue-700 bg-white text-xs font-medium rounded hover:bg-blue-50 disabled:opacity-50"
+            >
+              <MapIcon className="h-4 w-4 mr-1" />
+              {dayRouteLoading ? '排列中…' : '建議路徑'}
             </button>
           )}
         </div>
