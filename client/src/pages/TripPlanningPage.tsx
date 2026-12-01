@@ -604,6 +604,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     error?: string;
     signature?: string;
     applied?: boolean;
+    lockedItemIds?: string[];   // what was asked for, so a retry after an error keeps the locks
   } | null>(null);
   const [routeView, setRouteView] = useState<RouteView>('suggested');
   const routeRequestRef = useRef(0);
@@ -1657,7 +1658,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
     if (rainPlan) closeRainPlan();
     if (tripCheck) closeTripCheck();
     const requestId = ++routeRequestRef.current;
-    setDayRoute({ day: dayNumber, status: 'loading' });
+    setDayRoute({ day: dayNumber, status: 'loading', lockedItemIds });
     setRouteView('suggested');
     try {
       const result = await dayRouteService.plan(id, dayNumber, itinerary, lockedItemIds);
@@ -1668,7 +1669,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
       const message = error?.code === 'ECONNABORTED'
         ? '產生逾時，請稍後再試。'
         : error?.response?.data?.detail || '建議路徑產生失敗，請稍後再試。';
-      setDayRoute({ day: dayNumber, status: 'error', error: typeof message === 'string' ? message : '建議路徑產生失敗，請稍後再試。' });
+      setDayRoute({ day: dayNumber, status: 'error', lockedItemIds, error: typeof message === 'string' ? message : '建議路徑產生失敗，請稍後再試。' });
     }
   };
 
@@ -3001,7 +3002,7 @@ const TripPlanningPage: React.FC<TripPlanningPageProps> = ({
                     view={routeView}
                     onViewChange={setRouteView}
                     onApply={handleApplyDayRoute}
-                    onRerun={(locked) => runDayRoute(dayRoute.day, locked ?? dayRoute.result?.locked_item_ids)}
+                    onRerun={(locked) => runDayRoute(dayRoute.day, locked ?? dayRoute.result?.locked_item_ids ?? dayRoute.lockedItemIds)}
                     onClose={closeDayRoute}
                   />
                 </div>

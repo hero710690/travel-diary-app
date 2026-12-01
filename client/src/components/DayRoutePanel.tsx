@@ -50,12 +50,14 @@ const DayRoutePanel: React.FC<DayRoutePanelProps> = ({
   const serverLocked = new Set(result?.locked_item_ids || []);
   const skipped = new Set(result?.skipped_item_ids || []);
   const isLocked = (id: string) => (id in locks ? locks[id] : serverLocked.has(id));
-  const locksChanged = Object.keys(locks).some((id) => locks[id] !== serverLocked.has(id));
   const suggested = result?.suggested;
   const plan: RoutePlan | undefined = result && (view === 'suggested' && suggested ? suggested : result.current);
 
-  const rerunWithLocks = () => {
-    if (!result) return;
+  const changedCount = Object.keys(locks).filter((id) => locks[id] !== serverLocked.has(id)).length;
+
+  // Every re-run keeps the locks as they are shown, including changes not sent yet
+  const rerun = () => {
+    if (!result) { onRerun(); return; }
     const ids = [...result.locked_item_ids, ...result.movable_item_ids].filter((id) => isLocked(id) && !skipped.has(id));
     setLocks({});
     onRerun(ids);
@@ -131,7 +133,7 @@ const DayRoutePanel: React.FC<DayRoutePanelProps> = ({
         </div>
         <div className="flex items-center space-x-1">
           {status !== 'loading' && (
-            <button onClick={() => onRerun()} className="p-2 text-gray-500 hover:text-blue-600 border border-gray-200 rounded-md" aria-label="重新排列" title="重新排列">
+            <button onClick={rerun} className="p-2 text-gray-500 hover:text-blue-600 border border-gray-200 rounded-md" aria-label="重新排列" title="重新排列">
               <ArrowPathIcon className="h-4 w-4" />
             </button>
           )}
@@ -170,7 +172,7 @@ const DayRoutePanel: React.FC<DayRoutePanelProps> = ({
           {isStale && !applied && (
             <div className="p-2 rounded-md bg-gray-50 border border-gray-200 text-xs text-gray-600 text-left flex items-center justify-between gap-2">
               <span>行程已經變更，結果可能不是最新的。</span>
-              <button onClick={() => onRerun()} className="text-blue-600 hover:text-blue-800 font-medium whitespace-nowrap">重新排列</button>
+              <button onClick={rerun} className="text-blue-600 hover:text-blue-800 font-medium whitespace-nowrap">重新排列</button>
             </div>
           )}
 
@@ -225,13 +227,16 @@ const DayRoutePanel: React.FC<DayRoutePanelProps> = ({
             </ul>
           )}
 
-          {renderStops(plan)}
-
-          {locksChanged && (
-            <button onClick={rerunWithLocks} className="w-full px-3 py-1.5 border border-blue-600 text-blue-700 text-sm rounded hover:bg-blue-50">
-              用新的固定設定重新排列
-            </button>
+          {changedCount > 0 && (
+            <div className="p-2 rounded-md border border-blue-300 bg-white flex items-center justify-between gap-2 text-left">
+              <span className="text-xs text-gray-700">改了 {changedCount} 個行程的固定設定，重新排列後才會生效。</span>
+              <button onClick={rerun} className="px-3 py-1 bg-blue-600 text-white text-xs rounded hover:bg-blue-700 whitespace-nowrap">
+                重新排列
+              </button>
+            </div>
           )}
+
+          {renderStops(plan)}
 
           <div className="space-y-1 text-xs text-gray-500 text-left">
             <p>🔒 的行程時間不會變動。用餐預設固定，交通一定固定；點鎖頭可以改。</p>
