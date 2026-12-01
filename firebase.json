@@ -22,7 +22,16 @@
     ],
     "headers": [
       {
-        "source": "**",
+        "source": "/",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "source": "!(api|static)/**",
         "headers": [
           {
             "key": "Cache-Control",
