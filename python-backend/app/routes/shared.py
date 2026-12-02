@@ -590,10 +590,11 @@ def _resolve_share(share_token: str, password: Optional[str]):
 
 
 @router.get("/shared/{share_token}/photos")
-async def get_shared_trip_photos(share_token: str, password: Optional[str] = None):
+async def get_shared_trip_photos(share_token: str, password: Optional[str] = None, v: Optional[str] = None):
     """One Google photo per place in a shared trip, for the itinerary sheet (public via the share link).
 
     Only places that are in the trip are looked up, so the endpoint can't be used to fetch arbitrary photos.
+    `v` is ignored here: the client sets it from the trip's places, so the CDN copy changes when places change.
     """
     trip, link = _resolve_share(share_token, password)
 
@@ -614,4 +615,7 @@ async def get_shared_trip_photos(share_token: str, password: Optional[str] = Non
     async with httpx.AsyncClient(timeout=10) as client:
         results = await asyncio.gather(*(fetch(pid, client) for pid in place_ids))
     photos = {pid: {"url": p.url, "attribution": p.attribution} for pid, p in zip(place_ids, results) if p}
-    return JSONResponse({"photos": photos}, headers={"Cache-Control": _PHOTO_CACHE_HEADER})
+    # A lookup that failed (timeout, rate limit) would otherwise stay missing in the CDN copy for hours
+    failed = any(p is None and not maps_service.place_photo_settled(pid, SHEET_PHOTO_WIDTH)
+                 for pid, p in zip(place_ids, results))
+    return JSONResponse({"photos": photos}, headers={"Cache-Control": "no-store" if failed else _PHOTO_CACHE_HEADER})

@@ -189,16 +189,24 @@ export const formatSheetDate = (date: Date | null): string => {
   return `${date.getMonth() + 1}/${date.getDate()}（${weekdays[date.getDay()]}）`;
 };
 
+/** Short fingerprint of the places on the sheet; it changes when places are added or replaced, so cached photo lists don't go stale. */
+export const photosVersion = (days: SheetDay[]): string => {
+  const ids = Array.from(new Set(days.flatMap((d) => d.items.map((i) => i.placeId).filter(Boolean) as string[]))).sort();
+  let hash = 0;
+  for (const ch of ids.join(',')) hash = (Math.imul(hash, 31) + ch.charCodeAt(0)) | 0;
+  return (hash >>> 0).toString(36);
+};
+
 export const sheetUrl = (token: string, password?: string): string =>
   `${window.location.origin}/shared/${token}/sheet${password ? `?password=${encodeURIComponent(password)}` : ''}`;
 
 export const itinerarySheetService = {
   /** One Google photo per place in the shared trip ({place_id: photo}); empty on failure. */
-  getPhotos: async (token: string, password?: string): Promise<Record<string, SheetPhoto>> => {
+  getPhotos: async (token: string, password?: string, version?: string): Promise<Record<string, SheetPhoto>> => {
     try {
       const response = await apiClient.get<{ photos: Record<string, SheetPhoto> }>(
         `${API_CONFIG.BASE_URL}${API_CONFIG.API_V1}/shared/${token}/photos`,
-        { timeout: 30000, params: password ? { password } : undefined }
+        { timeout: 30000, params: { ...(password ? { password } : {}), ...(version ? { v: version } : {}) } }
       );
       return response.data.photos || {};
     } catch {

@@ -1,7 +1,7 @@
 // The pure helpers under test don't need the HTTP client (axios ESM isn't transformed by CRA's Jest)
 jest.mock('./api', () => ({ __esModule: true, default: {} }));
 
-import { buildSheetDays, formatSheetDate, formatStay } from './itinerarySheet';
+import { photosVersion, buildSheetDays, formatSheetDate, formatStay } from './itinerarySheet';
 
 const PID = 'ChIJ8T1GpMGOGGARDYGSgpooDWw';
 const trip = {
@@ -57,4 +57,14 @@ it('shows only tonight\'s hotel, not the one checked out of that day', () => {
 it('formats stays', () => {
   expect(formatStay(45)).toBe('45 分鐘');
   expect(formatStay(120)).toBe('2 小時');
+});
+
+it('photo list version changes when places change, not when they move', () => {
+  const sheet = (ids: string[]) => buildSheetDays({
+    start_date: '2027-04-01', end_date: '2027-04-02',
+    itinerary: ids.map((pid, i) => ({ day: 1 + (i % 2), start_time: `1${i}:00`, custom_title: pid, place: { place_id: pid } })),
+  });
+  const a = 'ChIJaaaaaaaaaaaaaaaaaaaaaaa', b = 'ChIJbbbbbbbbbbbbbbbbbbbbbbb', c = 'ChIJccccccccccccccccccccccc';
+  expect(photosVersion(sheet([a, b]))).toBe(photosVersion(sheet([b, a])));
+  expect(photosVersion(sheet([a, b]))).not.toBe(photosVersion(sheet([a, b, c])));
 });

@@ -43,7 +43,8 @@ def test_returns_photos_for_trip_places_with_cdn_cache(client):
     async def photo(pid, width, c):
         return PlacePhoto(url=f"https://lh3.googleusercontent.com/{pid}", attribution="A") if pid == REAL else None
 
-    with mock_db([trip()]), mock.patch.object(shared.maps_service, "get_place_photo", side_effect=photo) as p:
+    with mock_db([trip()]), mock.patch.object(shared.maps_service, "get_place_photo", side_effect=photo) as p, \
+         mock.patch.object(shared.maps_service, "place_photo_settled", return_value=True):   # "no photo" is a definite answer
         r = client.get("/api/v1/shared/tok/photos")
     assert r.status_code == 200
     assert r.json() == {"photos": {REAL: {"url": f"https://lh3.googleusercontent.com/{REAL}", "attribution": "A"}}}
@@ -56,3 +57,14 @@ def test_unknown_or_expired_share_is_404(client):
         assert client.get("/api/v1/shared/tok/photos").status_code == 404
     with mock_db([trip()]):
         assert client.get("/api/v1/shared/other/photos").status_code == 404
+
+
+def test_failed_lookup_is_not_kept_in_the_cdn(client):
+    async def photo(pid, width, c):
+        return PlacePhoto(url="u", attribution=None) if pid == REAL else None
+
+    with mock_db([trip()]), mock.patch.object(shared.maps_service, "get_place_photo", side_effect=photo), \
+         mock.patch.object(shared.maps_service, "place_photo_settled", return_value=False):   # e.g. Google timed out
+        r = client.get("/api/v1/shared/tok/photos?v=abc")
+    assert r.status_code == 200 and REAL in r.json()["photos"]
+    assert r.headers["cache-control"] == "no-store"

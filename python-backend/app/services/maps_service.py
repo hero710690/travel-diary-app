@@ -135,6 +135,11 @@ class PlacePhoto:
     attribution: Optional[str]  # photographer name; Google requires showing it with the photo
 
 
+def place_photo_settled(place_id: str, max_width: int) -> bool:
+    """True when a photo lookup has a cached answer (a photo, or a definite "none"), False after a failed call."""
+    return _cache_get(("photo", place_id, max_width))[0]
+
+
 async def get_place_photo(place_id: str, max_width: int, client: httpx.AsyncClient) -> Optional[PlacePhoto]:
     """The first Google photo of a place (Places API (New) photos + media). None if none or the call fails."""
     key = ("photo", place_id, max_width)

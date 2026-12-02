@@ -17,6 +17,7 @@ import {
   SheetDay,
   SheetItem,
   SheetPhoto,
+  photosVersion,
 } from '../services/itinerarySheet';
 
 const TRANSPORT_ICON: Record<string, string> = { flight: '✈️', bus: '🚌', train: '🚆' };
@@ -153,13 +154,13 @@ const ItinerarySheetPage: React.FC = () => {
     () => collaborationService.getSharedTrip(token!, password),
     { enabled: !!token, retry: false }
   );
+  const days = useMemo(() => (trip ? buildSheetDays(trip) : []), [trip]);
+  const version = useMemo(() => photosVersion(days), [days]);
   const { data: photos = {} } = useQuery(
-    ['sharedTripSheetPhotos', token, password],
-    () => itinerarySheetService.getPhotos(token!, password),
+    ['sharedTripSheetPhotos', token, password, version],
+    () => itinerarySheetService.getPhotos(token!, password, version),
     { enabled: !!trip, retry: false, staleTime: 30 * 60 * 1000 }
   );
-
-  const days = useMemo(() => (trip ? buildSheetDays(trip) : []), [trip]);
   const coverPhoto = useMemo(() => {
     for (const day of days) {
       for (const item of day.items) {
