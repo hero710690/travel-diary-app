@@ -64,3 +64,7 @@ temp/
 # Cloud Run settings (secrets live in Secret Manager)
 env-cloudrun.yaml
 .firebase/
+
+# Local env files with real keys (use .env.example as the template)
+.env.gcp
+client/.env.production
