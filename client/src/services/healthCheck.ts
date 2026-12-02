@@ -62,14 +62,15 @@ const toHHMM = (minutes: number): string => {
 /**
  * Time window an item occupies on its day, in minutes from midnight.
  *
- * Flight/bus/train items store the ARRIVAL time (local time at the destination) in `time`, and their departure
+ * Flight/bus/train items end at the ARRIVAL time from their booking details (local time at the destination); their departure
  * time is in the departure city's timezone. So the window ends at arrival and starts at arrival minus the elapsed
  * travel duration, which does not depend on timezones. Departures on an earlier day start the window at 00:00.
  */
 export const itemTimeWindow = (item: ItineraryItem): { start: number; end: number } | null => {
   const info = item.flightInfo || item.busInfo || item.trainInfo;
   if (info && ['flight', 'bus', 'train'].includes(item.type)) {
-    const arrival = toMinutes(item.type === 'flight' && info.arrival?.time ? info.arrival.time : item.time);
+    // The booking's arrival time is the source of truth; the item's own time can drift (older items, manual edits)
+    const arrival = toMinutes(info.arrival?.time || item.time);
     if (arrival === null) return null;
     let elapsed = parseDurationText(info.duration);
     if (elapsed === null) {

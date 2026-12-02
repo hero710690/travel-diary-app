@@ -17,10 +17,12 @@ describe('findGaps', () => {
     ]); // 11:00-11:30 is too short; day 3 ignored
   });
 
-  it('ignores hotels, needs a located neighbour and uses the transport arrival window', () => {
+  it('ignores hotel stay days, needs a located neighbour and uses the transport arrival window', () => {
     const noLocation = { location: undefined };
     const items = [
-      item('hotel', '15:00', 1440, { type: 'accommodation' }),
+      item('hotel1', '15:00', 1440, { type: 'accommodation', title: 'H', day: 1 }),
+      item('hotel', '15:00', 1440, { type: 'accommodation', title: 'H' }),
+      item('hotel3', '10:00', 1440, { type: 'accommodation', title: 'H', day: 3 }),
       item('p', '08:00', 60, noLocation),
       item('q', '10:00', 60, noLocation),
       item('bus', '13:00', 13800, {
@@ -32,6 +34,31 @@ describe('findGaps', () => {
     // p->q: neither located. q->bus: bus departs 11:00, gap 11:00-11:00 = 0. bus->r: 13:00-15:00, r located
     expect(findGaps(items, 2).filter(g => !g.endOfDay).map(g => [g.afterItemId, g.beforeItemId, g.start, g.end]))
       .toEqual([['bus', 'r', '13:00', '15:00']]);
+  });
+
+  it('a check-in splits the free time around it', () => {
+    // Train arrives 10:40 (the item's own time still says the 08:00 departure), check-in 14:00, next stop 15:00
+    const items = [
+      item('train', '08:00', 60, {
+        type: 'train', location: undefined,
+        trainInfo: { company: 'OBB', trainNumber: 'RJ', duration: '2h 40m', departure: { date: '2027-05-03', time: '08:00' }, arrival: { date: '2027-05-03', time: '10:40' } } as any,
+      }),
+      item('checkin', '14:00', 1440, { type: 'accommodation', title: 'Apartment' }),
+      item('museum', '15:00'),
+    ];
+    expect(findGaps(items, 2).filter(g => !g.endOfDay).map(g => [g.afterItemId, g.beforeItemId, g.start, g.end]))
+      .toEqual([['train', 'checkin', '10:40', '14:00']]);   // 14:30-15:00 after check-in is too short
+  });
+
+  it('a check-out on the last day of a stay is an event too', () => {
+    const items = [
+      item('h1', '15:00', 1440, { type: 'accommodation', title: 'H', day: 1 }),
+      item('checkout', '11:00', 1440, { type: 'accommodation', title: 'H' }),
+      item('a', '09:00'),
+      item('b', '14:00'),
+    ];
+    expect(findGaps(items, 2).filter(g => !g.endOfDay).map(g => [g.afterItemId, g.beforeItemId, g.start, g.end]))
+      .toEqual([['a', 'checkout', '10:00', '11:00'], ['checkout', 'b', '11:30', '14:00']]);
   });
 
   it('an item that runs long covers the following short ones', () => {
@@ -55,7 +82,11 @@ describe('evening slot after the last item', () => {
       item('a', '10:00'),
       item('new-hotel', '15:00', 1440, { type: 'accommodation' }),
     ];
-    expect(findGaps(items, 2).find(g => g.endOfDay)).toMatchObject({ afterItemId: 'a', beforeItemId: 'new-hotel', start: '11:00' });
+    // The 15:00 check-in splits the afternoon; the evening starts from the new hotel
+    expect(findGaps(items, 2).map(g => [g.afterItemId, g.beforeItemId, g.start, g.end, !!g.endOfDay])).toEqual([
+      ['old-hotel', 'new-hotel', '11:30', '15:00', false],
+      ['new-hotel', 'new-hotel', '15:30', '21:00', true],
+    ]);
   });
 
   it('is skipped when the last item ends after 20:00 or nothing has a location', () => {

@@ -80,14 +80,34 @@ const hasCoords = (item: ItineraryItem): boolean => {
   return !!c && typeof c.lat === 'number' && typeof c.lng === 'number';
 };
 
+const isHotel = (item: ItineraryItem) => item.type === 'accommodation' || !!item.hotelInfo;
+const hotelName = (item: ItineraryItem) => item.hotelInfo?.name || item.title || item.place?.name || '';
+
+/** Check-in (first day at that hotel) or check-out (last day after earlier nights); stay days are not events. */
+const hotelChange = (items: ItineraryItem[], hotel: ItineraryItem): boolean => {
+  const same = items.filter((o) => isHotel(o) && hotelName(o) === hotelName(hotel));
+  const earlier = same.some((o) => o.day < hotel.day);
+  const later = same.some((o) => o.day > hotel.day);
+  return !earlier || !later;
+};
+
+/** Checking in or out takes a moment at the hotel; it splits the free time around it. */
+const HOTEL_STOP_MINUTES = 30;
+const hotelWindow = (item: ItineraryItem): { start: number; end: number } | null => {
+  const match = /^(\d{1,2}):(\d{2})/.exec(item.time || '');
+  if (!match) return null;
+  const start = Number(match[1]) * 60 + Number(match[2]);
+  return { start, end: start + HOTEL_STOP_MINUTES };
+};
+
 /**
  * Free slots of at least MIN_GAP_MINUTES between consecutive items of a day, next to at least one located item,
  * plus the rest of the evening after the last item (until DAY_END, ending at that night's hotel if it has a location).
  */
 export const findGaps = (items: ItineraryItem[], day: number): ItineraryGap[] => {
   const timeline = items
-    .filter((item) => item.day === day && item.type !== 'accommodation')
-    .map((item) => ({ item, window: itemTimeWindow(item) }))
+    .filter((item) => item.day === day && (!isHotel(item) || hotelChange(items, item)))
+    .map((item) => ({ item, window: isHotel(item) ? hotelWindow(item) : itemTimeWindow(item) }))
     .filter((entry): entry is { item: ItineraryItem; window: { start: number; end: number } } => !!entry.window)
     .sort((a, b) => a.window.start - b.window.start);
 
